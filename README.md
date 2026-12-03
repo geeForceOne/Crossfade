@@ -6,85 +6,81 @@
 
 **Your playlists, in step on every service.**
 
-Add a song on Spotify and it's on YouTube Music a minute later. Remove it on YouTube Music and it's gone from Spotify too.
-Self-hosted, private, and careful with your music.
+Keeps a Spotify playlist and a YouTube Music playlist the same, both ways. Self-hosted.
 
 [![Release](https://img.shields.io/github/v/release/geeForceOne/crossfade?color=8b7cf6)](https://github.com/geeForceOne/crossfade/releases)
 [![Docker image](https://img.shields.io/badge/docker-ghcr.io%2Fgeeforceone%2Fcrossfade-2496ed?logo=docker&logoColor=white)](https://github.com/geeForceOne/crossfade/pkgs/container/crossfade)
 [![License: MIT](https://img.shields.io/badge/license-MIT-5ec8d8)](LICENSE)
 [![.NET 11](https://img.shields.io/badge/.NET-11-512bd4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com)
 
-<br>
+</div>
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/link-light.png">
   <img src="docs/screenshots/link.png" alt="A linked playlist in Crossfade: Spotify and YouTube Music side by side, every song with how it was matched" width="100%">
 </picture>
 
-</div>
-
 ## Why Crossfade
 
-You listen on Spotify at home and on YouTube Music in the car, or your partner swears by the other one. Your playlists shouldn't have to choose. Crossfade links one playlist on each service and keeps them the same: **additions and removals, in both directions, about every minute.**
+You listen on Spotify at home and on YouTube Music in the car, or your partner uses the other one. Crossfade links one playlist on each service and keeps them the same: additions and removals, in both directions, about every minute.
 
-<table>
-<tr>
-<td width="50%" valign="top">
+### See it before it happens
 
-### 👀 See it before it happens
 Nothing changes until you've seen what the first sync will do. Both playlists end up with every song, and nothing is removed.
 
-Songs that *might* be the same are paired up for you, such as a remaster written two different ways or a remix next to the album version. Keep both, or pick one side's version for both playlists.
+Songs that might be the same are paired up for you, such as a remaster written two different ways or a remix next to the album version. Keep both, or pick one side's version for both playlists.
 
-</td>
-<td width="50%"><img src="docs/screenshots/preview.png" alt="The preview before the first sync, with songs that may be the same on both sides"></td>
-</tr>
-<tr>
-<td width="50%"><img src="docs/screenshots/match.png" alt="The match dialog: candidates with their score, or paste a link"></td>
-<td width="50%" valign="top">
+<img src="docs/screenshots/preview.png" alt="The preview before the first sync, with songs that may be the same on both sides" width="100%">
 
-### 🎯 Matching you can trust
+### Matching you can trust
+
 Exact matches by ISRC where both services know it. Otherwise by title, artists and length through YouTube Music's own search, without the "(Official Video)", "feat." and "Remastered" noise.
 
-Unsure matches are added anyway but **flagged as best guesses**. One click shows the alternatives, or you paste the right link.
+Unsure matches are added anyway but flagged as best guesses. One click shows the alternatives, or you paste the right link.
 
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
+<img src="docs/screenshots/match.png" alt="The match dialog: candidates with their score, or paste a link" width="100%">
 
-### 🛟 Hard to break
-If more than half of a playlist suddenly disappears, Crossfade **pauses the link instead of emptying the other side.** Every addition and removal is in the history, and a removed song is one click away from coming back on both sides.
+### Hard to break
 
-Something wrong? You get an email and a notice on the overview.
+If more than half of a playlist suddenly disappears, Crossfade pauses the link instead of emptying the other side. Every addition and removal is in the history, and a removed song can be put back on both sides with one click.
 
-</td>
-<td width="50%"><img src="docs/screenshots/history.png" alt="The history of a link: songs added, removed and restored"></td>
-</tr>
-</table>
+If something goes wrong, you get an email and a notice on the overview.
+
+<img src="docs/screenshots/history.png" alt="The history of a link: songs added, removed and restored" width="100%">
 
 ### And also
 
 - **Several accounts per service**: YouTube brand accounts, a family Spotify, any two accounts linked together.
 - **For the whole household**: the first user is the admin and invites the others; everyone's links stay private.
-- **At home everywhere**: dark and light themes, your own date and number format, installable as an app, works on your phone.
+- **Themes and formats**: dark and light themes, your own date and number format, installable as an app, works on your phone.
 - **Backups built in**: daily automatic backups, download with an optional password, restore in one step.
 - **A [homepage](https://gethomepage.dev) widget** with your links at a glance.
 
-<div align="center">
+## A look around
+
+**Overview.** Every link at a glance: its two playlists, how many songs each has, when it last synced, and a flagged best guess. A link that hasn't started yet is shown with a dashed border.
+
 <img src="docs/screenshots/overview.png" alt="The overview: every link with its two playlists" width="100%">
-<br><br>
-<img src="docs/screenshots/new-link.png" alt="Creating a link: one playlist on each service" width="49%">
-<img src="docs/screenshots/services.png" alt="Connected services and accounts" width="49%">
-<br><br>
-<img src="docs/screenshots/phone-overview.png" alt="Crossfade on a phone: the overview" width="24%">
-&nbsp;
-<img src="docs/screenshots/phone-link.png" alt="Crossfade on a phone: a link" width="24%">
-</div>
+
+**New link.** Pick one playlist on each service, or let Crossfade create a new private one. Playlists already in a link don't show up.
+
+<img src="docs/screenshots/new-link.png" alt="Creating a link: one playlist on each service" width="100%">
+
+**Services.** The accounts you've connected, one card per service, with "Connect again" and "Connect another account".
+
+<img src="docs/screenshots/services.png" alt="Connected services and accounts" width="100%">
+
+**On a phone.** The overview and a link, with the navigation at the bottom.
+
+<p align="center">
+<img src="docs/screenshots/phone-overview.png" alt="Crossfade on a phone: the overview" width="32%">
+&nbsp;&nbsp;
+<img src="docs/screenshots/phone-link.png" alt="Crossfade on a phone: a link" width="32%">
+</p>
 
 <sub>All names, playlists and songs in these screenshots are invented.</sub>
 
-## Get started in two minutes
+## Get started
 
 ```yaml
 services:
