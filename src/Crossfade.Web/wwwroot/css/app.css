@@ -870,7 +870,7 @@ a.match:hover { text-decoration: none; filter: brightness(1.1); }
 .history ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .history-date { font-size: var(--t-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--pencil); margin-bottom: 6px; }
 .history-item { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--rule); font-size: var(--t-sm); }
-.history-time { color: var(--pencil); width: 48px; flex: none; }
+.history-time { color: var(--pencil); min-width: 5.6em; flex: none; white-space: nowrap; }
 .history-icon { display: inline-grid; flex: none; color: var(--pencil); }
 .history-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .kind-added .history-icon, .kind-firstsync .history-icon, .kind-restored .history-icon { color: var(--good); }

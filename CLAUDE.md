@@ -53,6 +53,7 @@ Never run `git commit` or `git push` unless the user explicitly asks in that tur
 - **Spotify (Feb 2026 API).** `/me/playlists`, `/playlists/{id}/items` (track in `item`, legacy `track`), add/remove via `/playlists/{id}/items`, search limit ≤10. Development mode: at most 5 users, each added in the Spotify dashboard, owner needs Premium. Redirect URIs: https or `http://127.0.0.1:PORT` only.
 - **Google** signs users out after 7 days while the consent screen is in Testing; it must be published.
 
+- **Demo mode** (`Web/Demo/DemoProvider.cs`, Development only, `Demo__Enabled=true` with `Storage__DataDirectory=../../demo-data`): the providers are swapped for invented playlists kept in `demo-playlists.json`; sign-in returns straight to the callback. Used for the README screenshots in `docs/screenshots/` (headless Chrome, 1440×900 at 2×, phone 390×844 at 3×). Never use real names or data there. Settings are cached: restart after changing them in the database.
 - **GitHub Pages** (`docs/`): home page and privacy policy, needed to publish the Google OAuth app (no more 7-day sign-outs). Keep the privacy policy in step with the scopes the providers request.
 
 ### Hosting and secrets

@@ -13,3 +13,4 @@ data/
 .env.*
 tests/
 docs/
+demo-data/
