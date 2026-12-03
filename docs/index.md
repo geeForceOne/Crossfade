@@ -25,6 +25,6 @@ It is **self-hosted**: you run it on your own server or computer, for yourself a
 
 ## Get it
 
-Crossfade is open source under the MIT license: [source code, setup and releases on GitHub](https://github.com/geeForceOne/crossfade).
+Crossfade is open source under the MIT license: [source code, setup and releases on GitHub](https://github.com/geeForceOne/Crossfade).
 
 [Privacy policy](privacy.html)

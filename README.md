@@ -8,8 +8,8 @@
 
 Keeps a Spotify playlist and a YouTube Music playlist the same, both ways. Self-hosted.
 
-[![Release](https://img.shields.io/github/v/release/geeForceOne/crossfade?color=8b7cf6)](https://github.com/geeForceOne/crossfade/releases)
-[![Docker image](https://img.shields.io/badge/docker-ghcr.io%2Fgeeforceone%2Fcrossfade-2496ed?logo=docker&logoColor=white)](https://github.com/geeForceOne/crossfade/pkgs/container/crossfade)
+[![Release](https://img.shields.io/github/v/release/geeForceOne/Crossfade?color=8b7cf6)](https://github.com/geeForceOne/Crossfade/releases)
+[![Docker image](https://img.shields.io/badge/docker-ghcr.io%2Fgeeforceone%2Fcrossfade-2496ed?logo=docker&logoColor=white)](https://github.com/geeForceOne/Crossfade/pkgs/container/crossfade)
 [![License: MIT](https://img.shields.io/badge/license-MIT-5ec8d8)](LICENSE)
 [![.NET 11](https://img.shields.io/badge/.NET-11-512bd4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com)
 
@@ -118,7 +118,7 @@ Create an app at developer.spotify.com, add the redirect URI, and add each user'
 
 Create a Google Cloud project and enable the *YouTube Data API v3*. In *Google Auth Platform*, fill in *Branding*, choose *External* under *Audience* and add your Google accounts as test users, then create a client of type *Web application* under *Clients* with the redirect URI.
 
-While the app is in *Testing*, Google ends every sign-in after 7 days. To avoid that, publish it: enter a home page and privacy policy link under *Branding* (this repo's [GitHub Pages site](https://geeforceone.github.io/crossfade/) and its [privacy policy](https://geeforceone.github.io/crossfade/privacy.html) work, with `geeforceone.github.io` as an authorized domain, plus your server's own domain), then click *Publish app* under *Audience*. No verification is needed for personal use; Google warns that the app isn't verified when someone connects.
+While the app is in *Testing*, Google ends every sign-in after 7 days. To avoid that, publish it: enter a home page and privacy policy link under *Branding* (this repo's [GitHub Pages site](https://geeforceone.github.io/Crossfade/) and its [privacy policy](https://geeforceone.github.io/Crossfade/privacy.html) work, with `geeforceone.github.io` as an authorized domain, plus your server's own domain), then click *Publish app* under *Audience*. No verification is needed for personal use; Google warns that the app isn't verified when someone connects.
 
 The project's daily quota (10,000 units) is shared by all users: adding or removing a song costs 50 units, so about 180 changes a day. Crossfade keeps a reserve and checks YouTube links less often when needed.
 
