@@ -1,5 +1,11 @@
 # Release notes
 
+## 1.0.1 - 2026-12-03
+
+### Fixed
+- New link: either service can be on either side again. Picking the other side's account swaps the two sides, and the ⇄ button between them does the same.
+- Admin settings: the client ID and client secret fields use the full width and show the text as typed, not in capitals.
+
 ## 1.0.0 - 2026-12-03
 
 ### New
