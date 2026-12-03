@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128"><style>
+.m{fill:#5b5677}.a{stroke:#5ec8d8}.b{stroke:#ff8a6b}.l{fill:#ffd166}
+.a,.b{stroke-dasharray:60;animation:draw 1.1s ease-in-out both}.b{animation-delay:.1s}
+.bar{transform-box:fill-box;transform-origin:center;animation:bounce 1.4s ease-in-out 1.2s infinite}
+.bar:nth-child(2){animation-delay:1.35s}.bar:nth-child(3){animation-delay:1.5s}
+.dot{transform-box:fill-box;transform-origin:center;animation:pop .5s cubic-bezier(.34,1.56,.64,1) .7s both,beat 1.4s ease-in-out 1.2s infinite}
+@keyframes draw{from{stroke-dashoffset:60}to{stroke-dashoffset:0}}
+@keyframes bounce{0%,100%{transform:scaleY(1)}30%{transform:scaleY(.45)}60%{transform:scaleY(1.15)}}
+@keyframes pop{from{transform:scale(0)}to{transform:scale(1)}}
+@keyframes beat{0%,100%{transform:scale(1)}30%{transform:scale(1.25)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style><g class="m" fill-opacity=".45"><rect class="bar" x="13.5" y="21" width="5" height="22" rx="2.5"/><rect class="bar" x="29.5" y="10" width="5" height="44" rx="2.5"/><rect class="bar" x="45.5" y="21" width="5" height="22" rx="2.5"/></g><g fill="none" stroke-width="6.4" stroke-linecap="round"><path class="a" d="M8 15 C 26 15, 38 49, 56 49"/><path class="b" d="M8 49 C 26 49, 38 15, 56 15"/></g><g class="dot"><circle class="l" cx="32" cy="32" r="14" fill-opacity=".2"/><circle class="l" cx="32" cy="32" r="7.4"/></g></svg>

@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Localization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -28,6 +29,16 @@ using (var startupLog = LoggerFactory.Create(b => b.AddConsole()))
     BackupService.ApplyPendingRestore(paths, startupLog.CreateLogger("Restore"));
 
 builder.Services.AddCrossfadeCore(paths);
+
+// Demo mode (Development only): invented playlists instead of the real services, for screenshots.
+if (builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Demo:Enabled"))
+{
+    var catalog = new Crossfade.Web.Demo.DemoCatalog(paths.DataDirectory);
+    var http = new HttpClient();
+    builder.Services.RemoveAll<Crossfade.Core.Providers.IMusicProvider>();
+    builder.Services.AddSingleton<Crossfade.Core.Providers.IMusicProvider>(new Crossfade.Web.Demo.DemoProvider(new Crossfade.Core.Providers.SpotifyProvider(http), catalog));
+    builder.Services.AddSingleton<Crossfade.Core.Providers.IMusicProvider>(new Crossfade.Web.Demo.DemoProvider(new Crossfade.Core.Providers.YouTubeMusicProvider(http), catalog));
+}
 
 builder.Services.AddDataProtection()
     // Not the product name: changing it would make the stored SMTP password unreadable.
