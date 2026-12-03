@@ -474,6 +474,7 @@ td.num, th.num, .num.right { text-align: right; }
 .input::placeholder, .textarea::placeholder { color: var(--pencil); opacity: 0.8; }
 .input-code { font-family: var(--font-code); text-transform: uppercase; letter-spacing: 0.06em; max-width: 120px; }
 .input-code[readonly] { text-transform: none; letter-spacing: 0; max-width: none; }
+.input-key { font-family: var(--font-code); }
 .input-short { max-width: 110px; }
 .textarea { resize: vertical; }
 .select { appearance: auto; }
@@ -734,7 +735,7 @@ td.num, th.num, .num.right { text-align: right; }
 }
 .link-side-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .link-side-head .select { max-width: 220px; }
-.link-sides-mark { align-self: center; color: var(--accent); padding-top: 24px; }
+.link-sides-mark { align-self: center; color: var(--accent); margin-top: 24px; }
 .playlist-pick { display: flex; flex-direction: column; gap: 2px; max-height: 360px; overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
 .playlist-option {
     display: flex;
@@ -1106,7 +1107,7 @@ a.match:hover { text-decoration: none; filter: brightness(1.1); }
     .link-sides { grid-template-columns: 1fr; }
     .pair { grid-template-columns: 1fr; }
     .pair-both { flex-direction: row; }
-    .link-sides-mark { justify-self: center; padding-top: 0; transform: rotate(90deg); }
+    .link-sides-mark { justify-self: center; margin-top: 0; transform: rotate(90deg); }
     .link-ends-cross { width: 100%; }
     .link-card-when { margin-left: 0; }
 

@@ -41,7 +41,7 @@ else
                         <select class="select" value="@side.ConnectionId" @onchange="e => ChangeAccountAsync(index, e.Value as string)" aria-label="@T["Account"]">
                             @foreach (var c in _connected)
                             {
-                                <option value="@c.Id" disabled="@(_sides[1 - index].ConnectionId == c.Id)">@AccountLabel(c)</option>
+                                <option value="@c.Id">@AccountLabel(c)</option>
                             }
                         </select>
                     </div>
@@ -94,7 +94,7 @@ else
                 </section>
                 @if (index == 0)
                 {
-                    <div class="link-sides-mark" aria-hidden="true"><Icon Name="swap" Size="22" /></div>
+                    <button type="button" class="btn btn-ghost btn-icon link-sides-mark" title="@T["Swap sides"]" aria-label="@T["Swap sides"]" @onclick="Swap"><Icon Name="swap" Size="22" /></button>
                 }
             }
         </div>
@@ -186,10 +186,18 @@ else
     private async Task ChangeAccountAsync(int index, string? value)
     {
         if (!int.TryParse(value, out var id) || id == _sides[index].ConnectionId) return;
+        // The other side's account: the sides trade places, playlists and choices included.
+        if (id == _sides[1 - index].ConnectionId)
+        {
+            Swap();
+            return;
+        }
         if (_connected!.FirstOrDefault(c => c.Id == id) is not { } c) return;
         Pick(_sides[index], c);
         await LoadAsync(_sides[index]);
     }
+
+    private void Swap() => (_sides[0], _sides[1]) = (_sides[1], _sides[0]);
 
     // A new playlist is named after the other side's playlist when there is one.
     private void StartNew(int index)

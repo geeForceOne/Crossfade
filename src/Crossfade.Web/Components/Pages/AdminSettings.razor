@@ -80,17 +80,15 @@ else
                         }
                     </div>
                     <form class="form" @onsubmit="() => SaveAppAsync(p.Key)" @onsubmit:preventDefault="true">
-                        <div class="field-row field-row-wrap">
-                            <label class="field field-grow">
-                                <span>@T["Client ID"]</span>
-                                <input class="input input-code" @bind="form.ClientId" spellcheck="false" autocomplete="off" />
-                            </label>
-                            <label class="field field-grow">
-                                <span>@T["Client secret"]</span>
-                                <input class="input input-code" type="password" @bind="form.Secret" autocomplete="new-password" spellcheck="false"
-                                       placeholder="@(app.Secret == SecretStatus.Set ? T["Saved; leave empty to keep it"] : "")" />
-                            </label>
-                        </div>
+                        <label class="field">
+                            <span>@T["Client ID"]</span>
+                            <input class="input input-key" @bind="form.ClientId" spellcheck="false" autocomplete="off" />
+                        </label>
+                        <label class="field">
+                            <span>@T["Client secret"]</span>
+                            <input class="input input-key" type="password" @bind="form.Secret" autocomplete="new-password" spellcheck="false"
+                                   placeholder="@(app.Secret == SecretStatus.Set ? T["Saved; leave empty to keep it"] : "")" />
+                        </label>
                         <div class="actions">
                             <button type="submit" class="btn btn-primary" disabled="@Busy">@T["Save"]</button>
                         </div>
