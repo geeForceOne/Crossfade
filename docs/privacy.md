@@ -41,4 +41,4 @@ Crossfade's use and transfer of information received from Google APIs adheres to
 
 ## Questions
 
-Questions about the software: [open an issue on GitHub](https://github.com/geeForceOne/crossfade/issues). Questions about a particular copy of Crossfade: ask its operator.
+Questions about the software: [open an issue on GitHub](https://github.com/geeForceOne/Crossfade/issues). Questions about a particular copy of Crossfade: ask its operator.
