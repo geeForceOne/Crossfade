@@ -1,0 +1,181 @@
+@page "/"
+@inherits AppPage
+@inject LinkService Links
+@inject AlertService Alerts
+@inject ConnectionService Connections
+@inject ProviderRegistry Providers
+@inject SettingsService Settings
+
+<PageTitle>@AppInfo.Name</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>@T["Overview"]</h1>
+        <p class="page-sub">@Summary</p>
+    </div>
+    @if (_links is { Count: > 0 })
+    {
+        <div class="page-actions">
+            <a class="btn btn-primary" href="links/new"><Icon Name="plus" Size="16" /> @T["New link"]</a>
+        </div>
+    }
+</div>
+
+@foreach (var n in _notices)
+{
+    <div class="notice notice-warn notice-row" role="alert">
+        <Icon Name="alert" Size="16" />
+        <span>
+            @if (n.Kind == NoticeKind.Reconnect)
+            {
+                @T["{0} needs you to connect it again. Links that use it are waiting.", n.Name ?? ""]
+                <a href="services">@T["Open Services"]</a>
+            }
+            else
+            {
+                @T["“{0}” isn't syncing: {1}", n.Name ?? "", n.Detail ?? ""]
+                <a href="@($"links/{n.LinkId}")">@T["Open the link"]</a>
+            }
+        </span>
+        <button type="button" class="btn btn-ghost btn-icon btn-sm" aria-label="@T["Close"]" title="@T["Close"]" @onclick="() => DismissAsync(n)"><Icon Name="x" Size="15" /></button>
+    </div>
+}
+
+@if (_links is null)
+{
+    <p class="page-loading">…</p>
+}
+else if (_links.Count == 0)
+{
+    <div class="empty welcome">
+        <BrandMark Size="72" PlayOnLoad="true" />
+        <h2>@T["Two services, one playlist"]</h2>
+        <p>@T["Link a Spotify playlist with a YouTube Music playlist. Whatever you add or remove on one side shows up on the other within a minute or two."]</p>
+        <ol class="welcome-steps">
+            <li class="@(_connectedCount >= 1 ? "done" : "")"><span class="step-mark">@(_connectedCount >= 1 ? "✓" : "1")</span> @T["Connect your accounts"]</li>
+            <li class="@(_connectedCount >= 2 ? "done" : "")"><span class="step-mark">@(_connectedCount >= 2 ? "✓" : "2")</span> @T["Pick a playlist on each side"]</li>
+            <li><span class="step-mark">3</span> @T["Check the preview and start"]</li>
+        </ol>
+        @if (_connectedCount >= 2)
+        {
+            <a class="btn btn-primary btn-lg" href="links/new"><Icon Name="link" Size="17" /> @T["Create your first link"]</a>
+        }
+        else
+        {
+            <a class="btn btn-primary btn-lg" href="services"><Icon Name="plug" Size="17" /> @T["Connect services"]</a>
+        }
+    </div>
+}
+else
+{
+    <div class="link-grid">
+        @foreach (var l in _links)
+        {
+            var attention = l.LastError is not null || l.Paused;
+            <a class="link-card @(attention ? "is-attention" : "") @(l.State == LinkState.Preview ? "is-preview" : "")" href="@($"links/{l.Id}")">
+                <div class="link-card-head">
+                    <span class="link-card-name">@l.Name</span>
+                    @if (l.Paused)
+                    {
+                        <span class="tag tag-attention"><Icon Name="pause" Size="12" /> @T["Paused"]</span>
+                    }
+                    else if (l.LastError is not null)
+                    {
+                        <span class="tag tag-attention"><Icon Name="alert" Size="12" /> @T["Problem"]</span>
+                    }
+                    else if (l.State == LinkState.Preview)
+                    {
+                        <span class="tag tag-quiet">@T["Not started"]</span>
+                    }
+                </div>
+                <div class="link-card-ends">
+                    @for (var i = 0; i < l.Sides.Count; i++)
+                    {
+                        var s = l.Sides[i];
+                        var p = Providers.Find(s.ProviderKey);
+                        <div class="link-card-end" style="--provider:@p?.Color">
+                            @if (p is not null)
+                            {
+                                <ProviderBadge Provider="p" />
+                            }
+                            <span class="link-card-playlist" title="@(s.AccountName is null ? s.PlaylistName : $"{s.PlaylistName} · {s.AccountName}")">@s.PlaylistName@if (s.AccountName is not null)
+                                {
+                                    <span class="muted"> · @s.AccountName</span>
+                                }</span>
+                            @if (l.State == LinkState.Active)
+                            {
+                                <span class="num muted small">@Format.Number(s.Songs)</span>
+                            }
+                        </div>
+                        @if (i == 0)
+                        {
+                            <svg class="link-card-cross" viewBox="0 0 64 24" aria-hidden="true">
+                                <path d="M2 4 C 22 4, 42 20, 62 20" /><path d="M2 20 C 22 20, 42 4, 62 4" />
+                            </svg>
+                        }
+                    }
+                </div>
+                <div class="link-card-foot muted small">
+                    @if (l.State == LinkState.Preview)
+                    {
+                        <span>@T["Open it to see the preview and start the first sync."]</span>
+                    }
+                    else
+                    {
+                        <span>@T.Plural(l.Songs, "{0} song", "{0} songs")</span>
+                        @if (l.Pending > 0)
+                        {
+                            <span>· @T.Plural(l.Pending, "{0} waiting", "{0} waiting")</span>
+                        }
+                        @if (l.Guesses > 0)
+                        {
+                            <span class="attention-text">· @T.Plural(l.Guesses, "{0} best guess", "{0} best guesses")</span>
+                        }
+                        <span class="link-card-when">@(l.LastSyncedAt is { } at ? T["synced {0}", Format.Ago(T, at)] : l.LastCheckedAt is { } c ? T["checked {0}", Format.Ago(T, c)] : T["starting…"])</span>
+                    }
+                </div>
+            </a>
+        }
+    </div>
+}
+
+@code {
+    private IReadOnlyList<LinkSummary>? _links;
+    private IReadOnlyList<NoticeView> _notices = [];
+    private int _connectedCount;
+    private Timer? _refresh;
+
+    private string Summary =>
+        _links is null || _links.Count == 0 ? T["Your playlists, in step on every service."]
+        : T["{0} · {1} in sync", T.Plural(_links.Count, "{0} link", "{0} links"), T.Plural(_links.Sum(l => l.Songs), "{0} song", "{0} songs")];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        _refresh = new Timer(_ => _ = InvokeAsync(async () =>
+        {
+            try { await LoadAsync(); StateHasChanged(); }
+            catch (Exception ex) when (ex is ObjectDisposedException or OperationCanceledException) { }
+        }), null, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20));
+    }
+
+    private async Task LoadAsync()
+    {
+        var userId = await UserIdAsync();
+        _links = await Links.ListAsync(userId, PageToken);
+        _notices = await Alerts.ListAsync(userId, PageToken);
+        _connectedCount = (await Connections.ListAsync(userId, PageToken)).Count(c => c.Status == ConnectionStatus.Ok);
+    }
+
+    private async Task DismissAsync(NoticeView n)
+    {
+        await Alerts.DismissAsync(await UserIdAsync(), n.Id, PageToken);
+        _notices = _notices.Where(x => x.Id != n.Id).ToList();
+    }
+
+    public override void Dispose()
+    {
+        _refresh?.Dispose();
+        base.Dispose();
+    }
+}

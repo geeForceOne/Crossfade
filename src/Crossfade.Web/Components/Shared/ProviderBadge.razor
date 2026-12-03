@@ -1,0 +1,17 @@
+@* A music service's small badge in its own brand color: a dot, or the dot with the name. *@
+<span class="provider @(WithName ? "provider-named" : "")" style="--provider:@Provider.Color" title="@Provider.Name">
+    <span class="provider-dot" aria-hidden="true"></span>
+    @if (WithName)
+    {
+        <span class="provider-name">@Provider.Name</span>
+    }
+    else
+    {
+        <span class="visually-hidden">@Provider.Name</span>
+    }
+</span>
+
+@code {
+    [Parameter, EditorRequired] public IMusicProvider Provider { get; set; } = default!;
+    [Parameter] public bool WithName { get; set; }
+}

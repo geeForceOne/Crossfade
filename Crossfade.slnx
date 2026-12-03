@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Crossfade.Core/Crossfade.Core.csproj" />
+    <Project Path="src/Crossfade.Web/Crossfade.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Crossfade.Tests/Crossfade.Tests.csproj" />
+  </Folder>
+</Solution>

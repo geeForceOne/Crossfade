@@ -1,0 +1,213 @@
+@page "/links/new"
+@inherits AppPage
+@inject LinkService Links
+@inject ConnectionService Connections
+@inject ProviderRegistry Providers
+
+<PageTitle>@T["New link"] · @AppInfo.Name</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>@T["New link"]</h1>
+        <p class="page-sub">@T["Pick one playlist on each service. Nothing changes until you've seen what the first sync will do."]</p>
+    </div>
+</div>
+
+@if (_connected is null)
+{
+    <p class="page-loading">…</p>
+}
+else if (_connected.Count < 2)
+{
+    <div class="empty">
+        <BrandMark Size="56" PlayOnLoad="true" />
+        <h2>@T["Connect two accounts first"]</h2>
+        <p>@T["A link keeps a playlist in one account in step with a playlist in another, usually on two services. Connect both accounts under Services, then come back."]</p>
+        <a class="btn btn-primary" href="services"><Icon Name="plug" Size="16" /> @T["Open Services"]</a>
+    </div>
+}
+else
+{
+    <form class="form new-link" @onsubmit="CreateAsync" @onsubmit:preventDefault="true">
+        <div class="link-sides">
+            @for (var i = 0; i < _sides.Length; i++)
+            {
+                var index = i;
+                var side = _sides[i];
+                var provider = Providers.Find(side.ProviderKey);
+                <section class="link-side-pick" style="--provider:@provider?.Color">
+                    <div class="link-side-head">
+                        <span class="eyebrow">@(index == 0 ? T["From"] : T["With"])</span>
+                        <select class="select" value="@side.ConnectionId" @onchange="e => ChangeAccountAsync(index, e.Value as string)" aria-label="@T["Account"]">
+                            @foreach (var c in _connected)
+                            {
+                                <option value="@c.Id" disabled="@(_sides[1 - index].ConnectionId == c.Id)">@AccountLabel(c)</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="segmented" role="radiogroup" aria-label="@T["Playlist"]">
+                        <button type="button" role="radio" aria-checked="@(!side.CreateNew ? "true" : "false")" class="@(!side.CreateNew ? "on" : "")" @onclick="() => side.CreateNew = false">@T["Existing playlist"]</button>
+                        <button type="button" role="radio" aria-checked="@(side.CreateNew ? "true" : "false")" class="@(side.CreateNew ? "on" : "")" @onclick="() => StartNew(index)">@T["New playlist"]</button>
+                    </div>
+
+                    @if (side.CreateNew)
+                    {
+                        <label class="field">
+                            <span>@T["Name of the new playlist"]</span>
+                            <input class="input" @bind="side.NewName" @bind:event="oninput" maxlength="150" />
+                            <span class="field-hint">@T["Created as a private playlist when you create the link."]</span>
+                        </label>
+                    }
+                    else if (side.Loading)
+                    {
+                        <div class="busy-line"><BrandMark Size="22" Busy="true" /> @T["Loading your playlists…"]</div>
+                    }
+                    else if (side.Error is not null)
+                    {
+                        <div class="notice notice-error">@side.Error</div>
+                    }
+                    else
+                    {
+                        <label class="field">
+                            <span>@T["Search"]</span>
+                            <input class="input" type="search" @bind="side.Filter" @bind:event="oninput" placeholder="@T["Playlist name"]" />
+                        </label>
+                        <div class="playlist-pick" role="listbox" aria-label="@T["{0} playlists", Providers.NameOf(side.ProviderKey)]">
+                            @foreach (var pl in side.Playlists.Where(p => string.IsNullOrWhiteSpace(side.Filter) || p.Name.Contains(side.Filter, StringComparison.CurrentCultureIgnoreCase)))
+                            {
+                                <button type="button" role="option" aria-selected="@(side.Selected == pl.Id ? "true" : "false")" class="playlist-option @(side.Selected == pl.Id ? "on" : "")" @onclick="() => side.Selected = pl.Id">
+                                    <Icon Name="music" Size="16" />
+                                    <span class="playlist-name">@pl.Name</span>
+                                    @if (pl.TrackCount is { } n)
+                                    {
+                                        <span class="muted small num">@T.Plural(n, "{0} song", "{0} songs")</span>
+                                    }
+                                </button>
+                            }
+                            @if (side.Playlists.Count == 0)
+                            {
+                                <p class="muted small">@T["No playlists that you can change and that aren't linked yet. Create a new one instead."]</p>
+                            }
+                        </div>
+                    }
+                </section>
+                @if (index == 0)
+                {
+                    <div class="link-sides-mark" aria-hidden="true"><Icon Name="swap" Size="22" /></div>
+                }
+            }
+        </div>
+
+        <label class="field field-narrow">
+            <span>@T["Name of the link"] <span class="muted">@T["(optional)"]</span></span>
+            <input class="input" @bind="_name" maxlength="@PlaylistLink.MaxNameLength" placeholder="@DefaultName" />
+        </label>
+
+        <div class="actions">
+            <button type="submit" class="btn btn-primary btn-lg" disabled="@(Busy || !Ready)"><Icon Name="link" Size="17" /> @T["Create link"]</button>
+            <a class="btn btn-ghost" href="">@T["Cancel"]</a>
+        </div>
+    </form>
+}
+
+@code {
+    private sealed class SidePick
+    {
+        public int ConnectionId { get; set; }
+        public string ProviderKey { get; set; } = "";
+        public bool Loading { get; set; }
+        public string? Error { get; set; }
+        public IReadOnlyList<RemotePlaylist> Playlists { get; set; } = [];
+        public string? Selected { get; set; }
+        public string? Filter { get; set; }
+        public bool CreateNew { get; set; }
+        public string? NewName { get; set; }
+    }
+
+    private List<ConnectionView>? _connected;
+    private readonly SidePick[] _sides = [new(), new()];
+    private string? _name;
+
+    private bool Ready => _sides.All(s => s.CreateNew ? !string.IsNullOrWhiteSpace(s.NewName) : s.Selected is not null);
+
+    private string DefaultName =>
+        _sides.Select(s => s.CreateNew ? s.NewName : s.Playlists.FirstOrDefault(p => p.Id == s.Selected)?.Name).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n))
+        ?? T["Like the first playlist"];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var connections = await Connections.ListAsync(await UserIdAsync(), PageToken);
+        // In the order of the registry (Spotify first), then oldest account first.
+        var order = Providers.All.Select((p, i) => (p.Key, i)).ToDictionary(x => x.Key, x => x.i);
+        _connected = connections.Where(c => c.Status == ConnectionStatus.Ok && order.ContainsKey(c.ProviderKey))
+            .OrderBy(c => order[c.ProviderKey]).ThenBy(c => c.ConnectedAt).ToList();
+        if (_connected.Count < 2) return;
+        // Two services when there are; otherwise two accounts of one.
+        var first = _connected[0];
+        var second = _connected.FirstOrDefault(c => c.ProviderKey != first.ProviderKey) ?? _connected[1];
+        Pick(_sides[0], first);
+        Pick(_sides[1], second);
+        await Task.WhenAll(LoadAsync(_sides[0]), LoadAsync(_sides[1]));
+    }
+
+    private static void Pick(SidePick side, ConnectionView c)
+    {
+        side.ConnectionId = c.Id;
+        side.ProviderKey = c.ProviderKey;
+    }
+
+    // "YouTube Music · Leider Geil Channel"; just the service when it's the only account there.
+    private string AccountLabel(ConnectionView c) =>
+        _connected!.Count(x => x.ProviderKey == c.ProviderKey) > 1 && !string.IsNullOrEmpty(c.AccountName)
+            ? $"{Providers.NameOf(c.ProviderKey)} · {c.AccountName}"
+            : Providers.NameOf(c.ProviderKey);
+
+    private async Task LoadAsync(SidePick side)
+    {
+        side.Loading = true;
+        side.Error = null;
+        side.Selected = null;
+        try
+        {
+            side.Playlists = await Links.PlaylistsAsync(await UserIdAsync(), side.ConnectionId, PageToken);
+        }
+        catch (Exception ex) when (ex is ProviderException or ProviderAuthException or ProviderQuotaException or ProviderRateLimitException or InputException)
+        {
+            side.Error = ex is InputException ? ErrorText(ex) : ex.Message;
+        }
+        finally
+        {
+            side.Loading = false;
+        }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ChangeAccountAsync(int index, string? value)
+    {
+        if (!int.TryParse(value, out var id) || id == _sides[index].ConnectionId) return;
+        if (_connected!.FirstOrDefault(c => c.Id == id) is not { } c) return;
+        Pick(_sides[index], c);
+        await LoadAsync(_sides[index]);
+    }
+
+    // A new playlist is named after the other side's playlist when there is one.
+    private void StartNew(int index)
+    {
+        var side = _sides[index];
+        side.CreateNew = true;
+        var other = _sides[1 - index];
+        side.NewName ??= other.Playlists.FirstOrDefault(p => p.Id == other.Selected)?.Name;
+    }
+
+    private async Task CreateAsync()
+    {
+        var sides = _sides.Select(s => new NewSide(s.ConnectionId, s.CreateNew ? null : s.Selected, s.CreateNew ? s.NewName : null)).ToList();
+        var id = 0;
+        if (await RunAsync(async () => id = await Links.CreateAsync(await UserIdAsync(), _name, sides, PageToken)))
+        {
+            await Ui.RefreshLinksAsync();
+            Nav.NavigateTo($"links/{id}");
+        }
+    }
+}

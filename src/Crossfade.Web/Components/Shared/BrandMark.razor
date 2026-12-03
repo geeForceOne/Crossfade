@@ -1,0 +1,40 @@
+@* The app's mark: two crossfade curves, one fading out and one fading in, crossing over the faint
+   bars of a level meter, with a lit dot where the two songs meet. Below 40 px a simpler mark is
+   drawn (bolder curves, three bars), since the full one blurs at header and favicon sizes.
+   wwwroot/favicon.svg is the simple mark with fixed colors; keep the two in step.
+   wwwroot/js/brand-motion.js animates it (draw, glide, pulse, swap): once when the sidebar or
+   sign-in logo is hovered or focused, once when a PlayOnLoad logo appears, and in a loop while
+   Busy. It only animates existing elements, so Blazor's rendering isn't disturbed. *@
+@{ var m = Size >= 40 ? Full : Simple; }
+<svg class="brand-mark" width="@Size" height="@Size" viewBox="0 0 64 64" aria-hidden="true"
+     data-motion="@(Busy ? "loop" : PlayOnLoad ? "once" : null)">
+    @foreach (var (x, h) in m.Bars)
+    {
+        <rect class="bm-bar" x="@N(x - m.BarWidth / 2)" y="@N(32 - h / 2)" width="@N(m.BarWidth)" height="@N(h)" rx="@N(m.BarWidth / 2)" fill="var(--brand-meter)" />
+    }
+    <path class="bm-out" d="M8 15 C 26 15, 38 49, 56 49" fill="none" stroke="var(--brand-a)" stroke-width="@N(m.Line)" stroke-linecap="round" />
+    <path class="bm-in" d="M8 49 C 26 49, 38 15, 56 15" fill="none" stroke="var(--brand-b)" stroke-width="@N(m.Line)" stroke-linecap="round" />
+    <circle class="bm-halo" cx="32" cy="32" r="@N(m.Dot * 1.9)" fill="var(--brand-lit)" fill-opacity=".2" />
+    <circle class="bm-dot" cx="32" cy="32" r="@N(m.Dot)" fill="var(--brand-lit)" />
+</svg>
+
+@code {
+    private sealed record Mark((double X, double H)[] Bars, double BarWidth, double Line, double Dot);
+
+    private static readonly Mark Full = new(
+        [(12, 14), (20, 26), (28, 40), (36, 34), (44, 22), (52, 12)], BarWidth: 3.6, Line: 4.2, Dot: 5.4);
+
+    private static readonly Mark Simple = new(
+        [(16, 22), (32, 44), (48, 22)], BarWidth: 5, Line: 6.4, Dot: 7.4);
+
+    // SVG wants a decimal point whatever the page's number format is ("6,2" would be dropped).
+    private static string N(double value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    [Parameter] public int Size { get; set; } = 30;
+
+    // Loops the animation, for the busy indicator.
+    [Parameter] public bool Busy { get; set; }
+
+    // Plays one motion shortly after the logo appears, for the sign-in page.
+    [Parameter] public bool PlayOnLoad { get; set; }
+}

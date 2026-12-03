@@ -1,0 +1,58 @@
+@using System.Security.Claims
+@inject LinkService Links
+@inject ProviderRegistry Providers
+@inject Texts T
+
+@* The sidebar's list of links, each with its two services and a mark when it needs attention. *@
+@if (_links.Count > 0)
+{
+    <div class="side-label">@T["Links"]</div>
+    <nav class="side-accounts" aria-label="@T["Links"]">
+        @foreach (var l in _links)
+        {
+            <NavLink href="@($"links/{l.Id}")" ActiveClass="active" title="@l.Name">
+                <span class="side-link-ends" aria-hidden="true">
+                    @foreach (var s in l.Sides)
+                    {
+                        <span class="provider-dot" style="--provider:@(Providers.Find(s.ProviderKey)?.Color)"></span>
+                    }
+                </span>
+                <span class="side-account-name">@l.Name</span>
+                @if (l.LastError is not null || l.Paused)
+                {
+                    <span class="side-link-state attention" title="@(l.Paused ? T["Paused"] : T["Needs attention"])"><Icon Name="@(l.Paused ? "pause" : "alert")" Size="14" /></span>
+                }
+                else if (l.State == LinkState.Preview)
+                {
+                    <span class="side-link-state" title="@T["Waiting for the first sync"]"><Icon Name="clock" Size="14" /></span>
+                }
+            </NavLink>
+        }
+    </nav>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private IReadOnlyList<LinkSummary> _links = [];
+    private string? _userId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = AuthState is null ? null : await AuthState;
+        _userId = state?.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        await LoadAsync();
+    }
+
+    public async Task RefreshAsync()
+    {
+        await LoadAsync();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task LoadAsync()
+    {
+        if (_userId is null) return;
+        _links = await Links.ListAsync(_userId);
+    }
+}

@@ -1,0 +1,205 @@
+@page "/services"
+@inherits AppPage
+@inject ConnectionService Connections
+@inject ProviderRegistry Providers
+@inject Crossfade.Core.Email.EmailSettingsService Mail
+
+<PageTitle>@T["Services"] · @AppInfo.Name</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>@T["Services"]</h1>
+        <p class="page-sub">@T["The music service accounts your links use. Crossfade only reads and changes the playlists you link."]</p>
+    </div>
+</div>
+
+@if (_error is not null)
+{
+    <div class="notice notice-error" role="alert"><Icon Name="alert" Size="16" /> <span>@_error</span></div>
+}
+
+@if (_connections is null)
+{
+    <p class="page-loading">…</p>
+}
+else
+{
+    <div class="service-grid">
+        @foreach (var p in Providers.All)
+        {
+            var accounts = _connections.Where(x => x.ProviderKey == p.Key).OrderBy(x => x.ConnectedAt).ToList();
+            var app = _apps.First(a => a.ProviderKey == p.Key);
+            var attention = accounts.Any(a => a.Status == ConnectionStatus.NeedsReconnect);
+            <section class="service-card @(attention ? "is-attention" : "")" id="@($"service-{p.Key}")" style="--provider:@p.Color">
+                <div class="service-head">
+                    <ProviderBadge Provider="p" WithName="true" />
+                    @if (accounts.Count == 0)
+                    {
+                        <span class="tag tag-quiet">@T["Not connected"]</span>
+                    }
+                    else if (attention)
+                    {
+                        <span class="tag tag-attention"><Icon Name="alert" Size="13" /> @T["Connect again"]</span>
+                    }
+                    else
+                    {
+                        <span class="tag tag-good"><Icon Name="check" Size="13" /> @T.Plural(accounts.Count, "{0} account", "{0} accounts")</span>
+                    }
+                </div>
+
+                @if (accounts.Count == 0)
+                {
+                    <p class="muted small">@ProviderHint(p)</p>
+                }
+                else
+                {
+                    <ul class="service-accounts">
+                        @foreach (var c in accounts)
+                        {
+                            var broken = c.Status == ConnectionStatus.NeedsReconnect;
+                            <li class="@(broken ? "is-attention" : "")">
+                                <div class="service-account">
+                                    <div class="service-account-name">
+                                        @if (broken)
+                                        {
+                                            <Icon Name="alert" Size="14" />
+                                        }
+                                        @(c.AccountName ?? p.Name)
+                                    </div>
+                                    <div class="muted small">
+                                        @T["Connected {0}", Format.Date(c.ConnectedAt, _timeZone)] · @T.Plural(c.LinkCount, "{0} link", "{0} links")
+                                    </div>
+                                    @if (broken && c.LastError is not null)
+                                    {
+                                        <div class="small attention-text">@c.LastError</div>
+                                    }
+                                </div>
+                                <div class="row-actions">
+                                    <button type="button" class="btn btn-sm @(broken ? "btn-primary" : "btn-ghost")" disabled="@(!app.Ready)" @onclick="() => Connect(p.Key, c.Id)"
+                                            title="@T["Sign in to {0} again with this account", p.Name]">
+                                        <Icon Name="sync" Size="15" /> @T["Connect again"]
+                                    </button>
+                                    <button type="button" class="btn btn-ghost btn-sm btn-danger-text" disabled="@(Busy || c.LinkCount > 0)"
+                                            title="@(c.LinkCount > 0 ? T["Delete its links first."] : null)" @onclick="() => DisconnectAsync(c, p)">@T["Disconnect"]</button>
+                                </div>
+                            </li>
+                        }
+                    </ul>
+                }
+
+                <div class="actions">
+                    @if (!app.Ready)
+                    {
+                        <span class="muted small">
+                            @T["Not set up yet."]
+                            @if (_isAdmin)
+                            {
+                                <a href="@($"admin/settings#provider-{p.Key}")">@T["Set it up"]</a>
+                            }
+                            else
+                            {
+                                @T["Ask your administrator to set it up."]
+                            }
+                        </span>
+                    }
+                    else if (accounts.Count == 0)
+                    {
+                        <button type="button" class="btn btn-primary" @onclick="() => Connect(p.Key, null)"><Icon Name="plug" Size="16" /> @T["Connect {0}", p.Name]</button>
+                    }
+                    else
+                    {
+                        <button type="button" class="btn btn-secondary" @onclick="() => Connect(p.Key, null)"><Icon Name="plus" Size="16" /> @T["Connect another account"]</button>
+                    }
+                </div>
+            </section>
+        }
+    </div>
+
+    <details class="howto paste-back">
+        <summary>@T["The service didn't bring you back here?"]</summary>
+        <p>@T["If the address registered at the service can't be opened from this device (for example http://127.0.0.1 on another computer), sign in anyway, then copy the whole address the browser ended up on, even if the page didn't load, and paste it here."]</p>
+        <form class="form" @onsubmit="PasteAsync" @onsubmit:preventDefault="true">
+            <div class="link-copy">
+                <input class="input input-url" @bind="_pasted" placeholder="http://127.0.0.1:8340/connect/…/callback?code=…" spellcheck="false" autocomplete="off" aria-label="@T["Address after signing in"]" />
+                <button type="submit" class="btn btn-secondary" disabled="@(Busy || string.IsNullOrWhiteSpace(_pasted))">@T["Finish connecting"]</button>
+            </div>
+        </form>
+    </details>
+}
+
+@code {
+    [SupplyParameterFromQuery] public string? Connected { get; set; }
+    [SupplyParameterFromQuery(Name = "error")] public string? ErrorParam { get; set; }
+
+    private IReadOnlyList<ConnectionView>? _connections;
+    private IReadOnlyList<ProviderAppView> _apps = [];
+    private string _timeZone = Regions.DefaultTimeZone;
+    private bool _isAdmin;
+    private string? _error;
+    private string? _pasted;
+
+    [Inject] private SettingsService Settings { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _isAdmin = await IsAdminAsync();
+        _timeZone = (await Settings.GetAsync(await UserIdAsync(), PageToken)).TimeZone;
+        await LoadAsync();
+        if (Providers.Find(Connected) is { } p)
+            Ui.Toast.Success(T["{0} is connected.", p.Name]);
+        if (!string.IsNullOrEmpty(ErrorParam))
+            _error = T[ErrorParam];
+        if (Connected is not null || ErrorParam is not null)
+            Nav.NavigateTo("services", replace: true);
+    }
+
+    private async Task LoadAsync()
+    {
+        _apps = await Connections.GetAppsAsync(PageToken);
+        _connections = await Connections.ListAsync(await UserIdAsync(), PageToken);
+    }
+
+    // A full page load: the sign-in starts at a server endpoint, not a page of the app. With a
+    // connection, it signs in again for that account; without, it adds another one.
+    private void Connect(string key, int? connectionId) =>
+        Nav.NavigateTo(connectionId is { } id ? $"connect/{key}?connection={id}" : $"connect/{key}", forceLoad: true);
+
+    private string ProviderHint(IMusicProvider p) => p.Key switch
+    {
+        SpotifyProvider.ProviderKey => T["Sign in with the Spotify account whose playlists you want to link. Your administrator has to add it to the Spotify app first."],
+        YouTubeMusicProvider.ProviderKey => T["Sign in with the Google account you use for YouTube Music; Google then asks which channel (brand account) to use. Connect each brand account you want to link. Google warns that the app isn't verified; continue anyway."],
+        _ => T["Sign in with your {0} account.", p.Name],
+    };
+
+    private async Task DisconnectAsync(ConnectionView c, IMusicProvider p)
+    {
+        if (!await Ui.Confirm.AskAsync(T["Disconnect {0}?", c.AccountName ?? p.Name], T["Crossfade forgets the sign-in. Your playlists stay as they are."], T["Disconnect"], danger: true))
+            return;
+        if (await RunAsync(async () => await Connections.DisconnectAsync(await UserIdAsync(), c.Id, PageToken)))
+            await LoadAsync();
+    }
+
+    // The address the service sent the browser to, pasted: its code and state finish the sign-in.
+    private async Task PasteAsync()
+    {
+        _error = null;
+        if (!Uri.TryCreate(_pasted?.Trim(), UriKind.Absolute, out var uri) || !uri.AbsolutePath.StartsWith("/connect/", StringComparison.Ordinal))
+        {
+            _error = T["That isn't the address the service sent you to. It contains /connect/ and ?code=."];
+            return;
+        }
+        var provider = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).ElementAtOrDefault(1) ?? "";
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
+        var redirect = ConnectRedirect.For((await Mail.GetAsync(PageToken)).PublicUrl, Nav.BaseUri, provider);
+        string key = "";
+        if (await RunAsync(async () => key = await Connections.CompleteConnectAsync(await UserIdAsync(),
+                query.TryGetValue("code", out var code) ? code.ToString() : null,
+                query.TryGetValue("state", out var state) ? state.ToString() : null,
+                query.TryGetValue("error", out var error) ? error.ToString() : null, redirect, PageToken)))
+        {
+            _pasted = null;
+            await LoadAsync();
+            Ui.Toast.Success(T["{0} is connected.", Providers.NameOf(key)]);
+        }
+    }
+}

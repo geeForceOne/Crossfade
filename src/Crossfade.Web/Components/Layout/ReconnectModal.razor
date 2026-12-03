@@ -1,0 +1,21 @@
+@inject Texts T
+
+@* Shown by Blazor while the connection to the server is lost (an update restarting the container,
+   a laptop waking up). Blazor finds it by its id and sets the state classes; ReconnectModal.razor.js
+   opens and closes it and wires the buttons. Styled in app.css (.reconnect). *@
+<script type="module" src="@Assets["Components/Layout/ReconnectModal.razor.js"]"></script>
+
+<dialog id="components-reconnect-modal" class="reconnect" data-nosnippet>
+    <div class="reconnect-body">
+        <BrandMark Size="56" Busy="true" />
+        <p class="components-reconnect-first-attempt-visible">@T["Connecting to Crossfade again…"]</p>
+        @* Blazor writes the seconds into the span. *@
+        @{ var retry = T["Couldn't connect. Trying again in {0} seconds."].Split("{0}"); }
+        <p class="components-reconnect-repeated-attempt-visible">@retry[0]<span id="components-seconds-to-next-attempt"></span>@(retry.ElementAtOrDefault(1))</p>
+        <p class="components-reconnect-failed-visible">@T["The connection to Crossfade was lost."]</p>
+        <button id="components-reconnect-button" type="button" class="btn btn-primary components-reconnect-failed-visible">@T["Try again"]</button>
+        <p class="components-pause-visible">@T["The server paused this page."]</p>
+        <p class="components-resume-failed-visible">@T["The page couldn't continue. Try again or reload it."]</p>
+        <button id="components-resume-button" type="button" class="btn btn-primary components-pause-visible components-resume-failed-visible">@T["Continue"]</button>
+    </div>
+</dialog>

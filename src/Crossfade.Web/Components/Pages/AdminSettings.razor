@@ -1,0 +1,382 @@
+@page "/admin/settings"
+@attribute [Authorize(Roles = Roles.Admin)]
+@using Crossfade.Core.Email
+@using Crossfade.Core.Security
+@inherits AppPage
+@inject EmailSettingsService EmailSettings
+@inject AccountMailService Mail
+@inject AccountRequestService Requests
+@inject ConnectionService Connections
+@inject ProviderRegistry Providers
+@inject QuotaService Quota
+@inject SyncEngine Sync
+@inject IJSRuntime JS
+@inject SettingsService Settings
+
+<PageTitle>@T["Admin settings"] · @AppInfo.Name</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>@T["Admin settings"]</h1>
+        <p class="page-sub">@T["The music service apps everyone connects through, how often links sync, the mail server, and what admins are told about."]</p>
+    </div>
+</div>
+
+@if (_view is null)
+{
+    <p class="page-loading">…</p>
+}
+else
+{
+    <div class="settings">
+        @foreach (var p in Providers.All)
+        {
+            var app = _apps.First(a => a.ProviderKey == p.Key);
+            var form = _forms[p.Key];
+            var redirect = ConnectRedirect.For(_view.PublicUrl, Nav.BaseUri, p.Key);
+            <section class="setting" id="@($"provider-{p.Key}")">
+                <div class="setting-intro">
+                    <h2><ProviderBadge Provider="p" /> @p.Name</h2>
+                    <p>@T["Everyone connects their own {0} account through one app registration that you create once at {1}.", p.Name, p.Setup.ConsoleName]</p>
+                    <p class="small">
+                        @if (app.Ready)
+                        {
+                            <span class="tag tag-good"><Icon Name="check" Size="13" /> @T["Ready"]</span>
+                        }
+                        else if (app.Secret == SecretStatus.Unreadable)
+                        {
+                            <span class="tag tag-attention">@T["Secret unreadable"]</span>
+                        }
+                        else
+                        {
+                            <span class="tag tag-quiet">@T["Not set up"]</span>
+                        }
+                    </p>
+                </div>
+                <div class="setting-body">
+                    <details class="howto" open="@(!app.Ready)">
+                        <summary>@T["How to set it up"]</summary>
+                        <ol class="steps">
+                            @foreach (var step in p.Setup.Steps)
+                            {
+                                <li>@T[step]</li>
+                            }
+                        </ol>
+                        <p><a href="@p.Setup.ConsoleUrl" target="_blank" rel="noopener noreferrer">@T["Open {0}", p.Setup.ConsoleName] <Icon Name="external" Size="13" /></a></p>
+                    </details>
+                    <div class="field">
+                        <span>@T["Redirect URI"]</span>
+                        <div class="link-copy">
+                            <input class="input input-code" readonly value="@redirect" aria-label="@T["Redirect URI"]" onfocus="this.select()" />
+                            <button type="button" class="btn btn-secondary btn-sm" @onclick="() => CopyAsync(redirect)"><Icon Name="copy" Size="15" /> @T["Copy"]</button>
+                        </div>
+                        @if (p.Setup.RedirectNeedsHttpsOrLoopback && !HttpsOrLoopback(redirect))
+                        {
+                            <span class="field-error">@T["{0} only accepts https addresses or http://127.0.0.1. Set the app's address below to one of those.", p.Name]</span>
+                        }
+                        else
+                        {
+                            <span class="field-hint">@T["It comes from the app's address below. Change it there, then register the new one."]</span>
+                        }
+                    </div>
+                    <form class="form" @onsubmit="() => SaveAppAsync(p.Key)" @onsubmit:preventDefault="true">
+                        <div class="field-row field-row-wrap">
+                            <label class="field field-grow">
+                                <span>@T["Client ID"]</span>
+                                <input class="input input-code" @bind="form.ClientId" spellcheck="false" autocomplete="off" />
+                            </label>
+                            <label class="field field-grow">
+                                <span>@T["Client secret"]</span>
+                                <input class="input input-code" type="password" @bind="form.Secret" autocomplete="new-password" spellcheck="false"
+                                       placeholder="@(app.Secret == SecretStatus.Set ? T["Saved; leave empty to keep it"] : "")" />
+                            </label>
+                        </div>
+                        <div class="actions">
+                            <button type="submit" class="btn btn-primary" disabled="@Busy">@T["Save"]</button>
+                        </div>
+                    </form>
+                </div>
+            </section>
+        }
+
+        <section class="setting">
+            <div class="setting-intro">
+                <h2>@T["Sync"]</h2>
+                <p>@T["How often every link is checked for changes. A check only asks each service whether the playlist changed; songs are read and copied only when it did."]</p>
+            </div>
+            <div class="setting-body">
+                <form class="form" @onsubmit="SaveSyncAsync" @onsubmit:preventDefault="true">
+                    <label class="field field-narrow">
+                        <span>@T["Check every (minutes)"]</span>
+                        <input class="input input-short" type="number" min="1" max="60" @bind="_syncMinutes" />
+                    </label>
+                    @foreach (var (key, minutes) in _checkMinutes.Where(x => x.Value > _savedSyncMinutes))
+                    {
+                        <p class="field-hint">@T["{0} links are checked every {1} minutes, so the checks stay within its daily quota.", Providers.NameOf(key), minutes]</p>
+                    }
+                    <div class="actions">
+                        <button type="submit" class="btn btn-primary" disabled="@(Busy || _syncMinutes == _savedSyncMinutes)">@T["Save"]</button>
+                    </div>
+                </form>
+                @foreach (var q in _quotas)
+                {
+                    <div class="quota">
+                        <div class="quota-head">
+                            <span>@T["{0} quota today", q.ProviderName]</span>
+                            <span class="num">@Format.Number(q.Used) / @Format.Number(q.Daily)</span>
+                        </div>
+                        <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="@q.Daily" aria-valuenow="@q.Used" aria-label="@T["{0} quota today", q.ProviderName]">
+                            <span style="width:@(FormattableString.Invariant($"{Math.Min(100.0, 100.0 * q.Used / q.Daily):0.#}"))%"></span>
+                        </div>
+                        <p class="field-hint">@T["Shared by all users. Adding or removing a song costs 50 units, a check 1. Resets {0}.", Format.When(q.ResetsAtUtc, _timeZone)]</p>
+                    </div>
+                }
+            </div>
+        </section>
+
+        <section class="setting">
+            <div class="setting-intro">
+                <h2>@T["Mail server"]</h2>
+                <p>@T["SMTP settings from your mail provider. Without them, invite and reset links are shown to you to pass on, and problem emails aren't sent."]</p>
+                <p class="muted small">@(_view.IsConfigured ? T["Email is on."] : T["Email is off."])</p>
+            </div>
+            <div class="setting-body">
+                <form class="form" @onsubmit="SaveAsync" @onsubmit:preventDefault="true">
+                    <div class="field-row field-row-wrap">
+                        <label class="field field-grow">
+                            <span>@T["Server"]</span>
+                            <input class="input" @bind="_host" placeholder="smtp-relay.brevo.com" spellcheck="false" autocomplete="off" />
+                        </label>
+                        <label class="field">
+                            <span>@T["Port"]</span>
+                            <input class="input input-short" type="number" min="1" max="65535" @bind="_port" />
+                        </label>
+                        <label class="field">
+                            <span>@T["Encryption"]</span>
+                            <select class="select" @bind="_security">
+                                <option value="@EmailSecurity.StartTls">STARTTLS</option>
+                                <option value="@EmailSecurity.SslOnConnect">SSL/TLS</option>
+                                <option value="@EmailSecurity.Auto">@T["Automatic"]</option>
+                                <option value="@EmailSecurity.None">@T["None"]</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div class="field-row field-row-wrap">
+                        <label class="field field-grow">
+                            <span>@T["Username"]</span>
+                            <input class="input" @bind="_userName" spellcheck="false" autocomplete="off" />
+                        </label>
+                        <label class="field field-grow">
+                            <span>@T["Password"]</span>
+                            <input class="input" type="password" @bind="_password" autocomplete="new-password"
+                                   placeholder="@(_view.Password == SecretStatus.Set ? T["Saved; leave empty to keep it"] : "")" />
+                            @if (_view.Password == SecretStatus.Unreadable)
+                            {
+                                <span class="field-error">@T["The saved password can't be read anymore. Enter it again."]</span>
+                            }
+                            else if (_view.Password == SecretStatus.Set)
+                            {
+                                <label class="check check-small"><input type="checkbox" @bind="_removePassword" /> @T["Remove the saved password"]</label>
+                            }
+                        </label>
+                    </div>
+                    <div class="field-row field-row-wrap">
+                        <label class="field field-grow">
+                            <span>@T["Sender address"]</span>
+                            <input class="input" type="email" @bind="_from" placeholder="crossfade@example.com" spellcheck="false" />
+                        </label>
+                        <label class="field field-grow">
+                            <span>@T["Sender name"]</span>
+                            <input class="input" @bind="_fromName" placeholder="@EmailSettingsService.DefaultFromName" />
+                        </label>
+                    </div>
+                    <label class="field">
+                        <span>@T["The app's address"] <span class="muted">@T["(optional)"]</span></span>
+                        <input class="input" type="url" @bind="_publicUrl" placeholder="https://crossfade.example.com" spellcheck="false" />
+                        <span class="field-hint">@T["Used for links in emails and as the address music services send you back to after signing in. Without it, the address you're using right now is used."]</span>
+                    </label>
+                    @foreach (var e in _errors)
+                    {
+                        <div class="field-error">@T[e]</div>
+                    }
+                    <div class="actions">
+                        <button type="submit" class="btn btn-primary" disabled="@Busy">@T["Save"]</button>
+                        <button type="button" class="btn btn-secondary" disabled="@(Busy || !_view.IsConfigured)" @onclick="TestAsync"><Icon Name="send" Size="15" /> @T["Send a test email"]</button>
+                    </div>
+                </form>
+            </div>
+        </section>
+
+        <section class="setting">
+            <div class="setting-intro">
+                <h2>@T["Account requests"]</h2>
+                <p>@T["Let people ask for an account from the sign-in page. You approve or decline each request on the Users page."]</p>
+            </div>
+            <div class="setting-body">
+                <label class="check">
+                    <input type="checkbox" checked="@_requestsOpen" disabled="@(!_view.IsConfigured)" @onchange="SetRequestsAsync" />
+                    @T["Let people request an account"]
+                </label>
+                @if (!_view.IsConfigured)
+                {
+                    <p class="field-hint">@T["Needs email: requesters hear back by email."]</p>
+                }
+            </div>
+        </section>
+
+        <section class="setting">
+            <div class="setting-intro">
+                <h2>@T["Notifications"]</h2>
+                <p>@T["Emails to you, as an admin."]</p>
+            </div>
+            <div class="setting-body">
+                <label class="check">
+                    <input type="checkbox" checked="@_notifyJoined" @onchange="SetNotifyJoinedAsync" />
+                    @T["Notify me when invited users join"]
+                </label>
+                <label class="check">
+                    <input type="checkbox" checked="@_notifyRequests" @onchange="SetNotifyRequestsAsync" />
+                    @T["Notify me about account requests"]
+                </label>
+            </div>
+        </section>
+    </div>
+}
+
+@code {
+    private EmailSettingsView? _view;
+    private string? _host;
+    private int _port = 587;
+    private EmailSecurity _security = EmailSecurity.StartTls;
+    private string? _userName;
+    private string? _password;
+    private bool _removePassword;
+    private string? _from;
+    private string? _fromName;
+    private string? _publicUrl;
+    private IReadOnlyList<string> _errors = [];
+    private bool _requestsOpen;
+    private bool _notifyJoined;
+    private bool _notifyRequests;
+    private IReadOnlyList<ProviderAppView> _apps = [];
+    private readonly Dictionary<string, AppForm> _forms = [];
+    private int _syncMinutes = 1;
+    private int _savedSyncMinutes = 1;
+    private IReadOnlyDictionary<string, int> _checkMinutes = new Dictionary<string, int>();
+    private IReadOnlyList<QuotaView> _quotas = [];
+    private string _timeZone = Regions.DefaultTimeZone;
+
+    private sealed class AppForm
+    {
+        public string? ClientId { get; set; }
+        public string? Secret { get; set; }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        var me = await UserIdAsync();
+        _requestsOpen = await Requests.IsOpenAsync(PageToken);
+        _notifyJoined = await Mail.GetNotifyInviteAcceptedAsync(me);
+        _notifyRequests = await Mail.GetNotifyAccountRequestsAsync(me);
+        _timeZone = (await Settings.GetAsync(me, PageToken)).TimeZone;
+        await LoadAppsAsync();
+        await LoadSyncAsync();
+    }
+
+    private async Task LoadAppsAsync()
+    {
+        _apps = await Connections.GetAppsAsync(PageToken);
+        foreach (var a in _apps)
+            _forms[a.ProviderKey] = new AppForm { ClientId = a.ClientId };
+    }
+
+    private async Task LoadSyncAsync()
+    {
+        _syncMinutes = _savedSyncMinutes = await Sync.GetSyncMinutesAsync(PageToken);
+        _checkMinutes = await Sync.CurrentCheckMinutesAsync(PageToken);
+        _quotas = await Quota.AllAsync(PageToken);
+    }
+
+    private async Task SaveAppAsync(string key)
+    {
+        var form = _forms[key];
+        if (await RunAsync(() => Connections.SaveAppAsync(key, form.ClientId, form.Secret, PageToken)))
+        {
+            await LoadAppsAsync();
+            Ui.Toast.Success(T["{0} saved.", Providers.NameOf(key)]);
+        }
+    }
+
+    private async Task SaveSyncAsync()
+    {
+        if (await RunAsync(() => Sync.SetSyncMinutesAsync(_syncMinutes, PageToken)))
+        {
+            await LoadSyncAsync();
+            Ui.Toast.Success(T["Sync interval saved."]);
+        }
+    }
+
+    private static bool HttpsOrLoopback(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u) && (u.Scheme == "https" || u.Host is "127.0.0.1" or "[::1]");
+
+    private async Task CopyAsync(string text)
+    {
+        if (await JS.InvokeAsync<bool>("crossfade.copyText", text))
+            Ui.Toast.Success(T["Copied."]);
+    }
+
+    private async Task LoadAsync()
+    {
+        _view = await EmailSettings.GetAsync(PageToken);
+        _host = _view.Host;
+        _port = _view.Port;
+        _security = _view.Security;
+        _userName = _view.UserName;
+        _from = _view.From;
+        _fromName = _view.FromName;
+        _publicUrl = _view.PublicUrl;
+        _password = null;
+        _removePassword = false;
+    }
+
+    private async Task SaveAsync()
+    {
+        await RunAsync(async () =>
+        {
+            var newPassword = _removePassword ? "" : string.IsNullOrEmpty(_password) ? null : _password;
+            _errors = await EmailSettings.SaveAsync(new EmailSettingsUpdate(_host, _port, _security, _userName, newPassword, _from, _fromName, _publicUrl), PageToken);
+            if (_errors.Count == 0)
+            {
+                await LoadAsync();
+                Ui.Toast.Success(T["Email settings saved."]);
+            }
+        });
+    }
+
+    private async Task TestAsync()
+    {
+        string to = "";
+        if (await RunAsync(async () => to = await Mail.SendTestAsync(await UserIdAsync(), PageToken)))
+            Ui.Toast.Success(T["Test email sent to {0}.", to]);
+    }
+
+    private async Task SetRequestsAsync(ChangeEventArgs e)
+    {
+        _requestsOpen = e.Value is true;
+        await Requests.SetOpenAsync(_requestsOpen, PageToken);
+        Ui.Toast.Success(_requestsOpen ? T["People can now request an account."] : T["Account requests are closed."]);
+    }
+
+    private async Task SetNotifyJoinedAsync(ChangeEventArgs e)
+    {
+        _notifyJoined = e.Value is true;
+        await Mail.SetNotifyInviteAcceptedAsync(await UserIdAsync(), _notifyJoined);
+    }
+
+    private async Task SetNotifyRequestsAsync(ChangeEventArgs e)
+    {
+        _notifyRequests = e.Value is true;
+        await Mail.SetNotifyAccountRequestsAsync(await UserIdAsync(), _notifyRequests);
+    }
+}

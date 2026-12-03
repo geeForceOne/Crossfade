@@ -1,0 +1,747 @@
+@page "/links/{Id:int}"
+@inherits AppPage
+@inject LinkService Links
+@inject ProviderRegistry Providers
+@inject SettingsService Settings
+@inject QuotaService Quota
+
+<PageTitle>@(_link?.Name ?? T["Link"]) · @AppInfo.Name</PageTitle>
+
+@if (_link is null)
+{
+    <p class="page-loading">…</p>
+}
+else
+{
+    <div class="page-head">
+        <div>
+            <div class="crumbs"><a href="">@T["Overview"]</a></div>
+            <h1 class="link-title">
+                @_link.Name
+                <button type="button" class="btn btn-ghost btn-icon btn-sm" title="@T["Rename"]" aria-label="@T["Rename"]" @onclick="RenameAsync"><Icon Name="edit" Size="16" /></button>
+            </h1>
+            <p class="page-sub">@StatusLine</p>
+        </div>
+        <div class="page-actions">
+            @if (_link.State == LinkState.Active)
+            {
+                <button type="button" class="btn btn-primary" disabled="@(Busy || _link.Paused)" @onclick="SyncNowAsync">
+                    @if (Syncing)
+                    {
+                        <BrandMark Size="18" Busy="true" />
+                    }
+                    else
+                    {
+                        <Icon Name="sync" Size="16" />
+                    }
+                    @T["Sync now"]
+                </button>
+                <button type="button" class="btn btn-secondary" disabled="@Busy" @onclick="TogglePauseAsync">
+                    <Icon Name="@(_link.Paused ? "play" : "pause")" Size="16" /> @(_link.Paused ? T["Resume"] : T["Pause"])
+                </button>
+            }
+            <button type="button" class="btn btn-ghost btn-danger-text" disabled="@Busy" @onclick="DeleteAsync"><Icon Name="trash" Size="16" /> @T["Delete"]</button>
+        </div>
+    </div>
+
+    <div class="link-ends">
+        @for (var i = 0; i < _link.Sides.Count; i++)
+        {
+            var side = _link.Sides[i];
+            var p = Providers.Find(side.ProviderKey);
+            <a class="link-end" href="@side.PlaylistUrl" target="_blank" rel="noopener noreferrer" style="--provider:@p?.Color">
+                <span class="link-end-service">
+                    @if (p is not null)
+                    {
+                        <ProviderBadge Provider="p" WithName="true" />
+                    }
+                    @if (!string.IsNullOrEmpty(side.Account))
+                    {
+                        <span class="muted">(@side.Account.Trim())</span>
+                    }
+                </span>
+                <span class="link-end-name">@side.PlaylistName <Icon Name="external" Size="13" /></span>
+                @if (_link.State == LinkState.Active)
+                {
+                    <span class="muted small num">@T.Plural(side.Songs, "{0} song", "{0} songs")</span>
+                }
+            </a>
+            @if (i < _link.Sides.Count - 1)
+            {
+                <div class="link-ends-cross" aria-hidden="true"><BrandMark Size="34" Busy="@Syncing" /></div>
+            }
+        }
+    </div>
+
+    @if (_link.Paused && _link.LastError is not null)
+    {
+        <div class="notice notice-warn" role="alert"><Icon Name="pause" Size="16" /> <span>@_link.LastError</span></div>
+    }
+    else if (_link.Paused)
+    {
+        <div class="notice notice-info"><Icon Name="pause" Size="16" /> <span>@T["Paused: nothing is synced until you resume. Resuming reads both playlists again."]</span></div>
+    }
+    else if (_link.LastError is not null)
+    {
+        <div class="notice notice-warn" role="alert"><Icon Name="alert" Size="16" /> <span>@_link.LastError</span></div>
+    }
+
+    @if (_link.State == LinkState.Preview)
+    {
+        <section class="section preview-panel">
+            <div class="section-head">
+                <h2>@T["Before the first sync"]</h2>
+            </div>
+            @if (_preview is null && _previewError is null)
+            {
+                <div class="busy-line"><BrandMark Size="26" Busy="true" /> @T["Reading both playlists…"]</div>
+            }
+            else if (_previewError is not null)
+            {
+                <div class="notice notice-error">@_previewError</div>
+                <button type="button" class="btn btn-secondary" @onclick="LoadPreviewAsync">@T["Try again"]</button>
+            }
+            else
+            {
+                <p>@T["Both playlists end up with every song. Nothing is removed by the first sync."]
+                    @if (_preview!.InAll > 0)
+                    {
+                        @(" ")<span>@T.Plural(_preview.InAll, "{0} song is already in both.", "{0} songs are already in both.")</span>
+                    }
+                </p>
+                @if (_preview.Pairs.Count > 0 && _preview.Sides.Count == 2)
+                {
+                    var firstKey = _preview.Sides[0].ProviderKey;
+                    var secondKey = _preview.Sides[1].ProviderKey;
+                    <div class="pairs">
+                        <h3>@T.Plural(_preview.Pairs.Count, "{0} song may be the same on both sides", "{0} songs may be the same on both sides")</h3>
+                        <p class="field-hint">@T["They're written differently or are different versions. Click a version to have it on both sides; by default each side keeps its own and nothing is copied."]</p>
+                        @foreach (var pair in _preview.Pairs)
+                        {
+                            var key = (pair.First.TrackId, pair.Second.TrackId);
+                            var keep = _choices.GetValueOrDefault(key);
+                            <div class="pair" role="radiogroup" aria-label="@pair.First.Title">
+                                @PairVersion(pair.First, firstKey, secondKey, keep == SyncEngine.KeepVersion.First, () => _choices[key] = SyncEngine.KeepVersion.First)
+                                <button type="button" role="radio" aria-checked="@(keep == SyncEngine.KeepVersion.Both ? "true" : "false")"
+                                        class="pair-both @(keep == SyncEngine.KeepVersion.Both ? "on" : "")" @onclick="() => _choices[key] = SyncEngine.KeepVersion.Both"
+                                        title="@T["Same song: each side keeps its own version"]">
+                                    <Icon Name="link" Size="15" /><span>@T["Keep both"]</span>
+                                </button>
+                                @PairVersion(pair.Second, secondKey, firstKey, keep == SyncEngine.KeepVersion.Second, () => _choices[key] = SyncEngine.KeepVersion.Second)
+                            </div>
+                        }
+                    </div>
+                }
+                <div class="preview-sides">
+                    @foreach (var ps in _preview.Sides)
+                    {
+                        var p = Providers.Find(ps.ProviderKey);
+                        <div class="preview-side" style="--provider:@p?.Color">
+                            <h3>
+                                @if (p is not null)
+                                {
+                                    <ProviderBadge Provider="p" />
+                                }
+                                @(ps.ToAdd.Count == 0 ? T["Nothing to add to “{0}”", ps.PlaylistName] : T[ps.ToAdd.Count == 1 ? "{0} song will be added to “{1}”" : "{0} songs will be added to “{1}”", Format.Number(ps.ToAdd.Count), ps.PlaylistName])
+                            </h3>
+                            @if (ps.ToAdd.Count > 0)
+                            {
+                                <ol class="song-list">
+                                    @foreach (var t in ps.ToAdd.Take(_previewShowAll ? int.MaxValue : 12))
+                                    {
+                                        <li><span class="song-title">@t.Title</span> <span class="muted">@t.Artist</span></li>
+                                    }
+                                </ol>
+                                @if (ps.ToAdd.Count > 12 && !_previewShowAll)
+                                {
+                                    <button type="button" class="link-button" @onclick="() => _previewShowAll = true">@T["Show all {0}", ps.ToAdd.Count]</button>
+                                }
+                                @if (p?.Capabilities is { DailyQuota: not null, AddCost: > 0 } c && ps.ToAdd.Count * c.AddCost > c.DailyQuota / 2)
+                                {
+                                    <p class="field-hint">@T["{0} allows about {1} additions a day for everyone together, so this can take more than a day. The rest follow automatically.", p.Name, (c.DailyQuota.Value - QuotaService.Reserve) / c.AddCost]</p>
+                                }
+                            }
+                        </div>
+                    }
+                </div>
+                <div class="actions">
+                    <button type="button" class="btn btn-primary btn-lg" disabled="@Busy" @onclick="StartAsync">
+                        @if (Busy)
+                        {
+                            <BrandMark Size="18" Busy="true" />
+                        }
+                        else
+                        {
+                            <Icon Name="play" Size="17" />
+                        }
+                        @T["Start syncing"]
+                    </button>
+                </div>
+            }
+        </section>
+    }
+    else
+    {
+        <div class="tabs" role="tablist">
+            <button type="button" role="tab" aria-selected="@(_tab == Tab.Songs ? "true" : "false")" class="@(_tab == Tab.Songs ? "on" : "")" @onclick="() => _tab = Tab.Songs">
+                <Icon Name="music" Size="16" /> @T["Songs"] <span class="count">@Format.Number(_songs.Count(s => s.State == SongState.Active))</span>
+            </button>
+            <button type="button" role="tab" aria-selected="@(_tab == Tab.History ? "true" : "false")" class="@(_tab == Tab.History ? "on" : "")" @onclick="() => _tab = Tab.History">
+                <Icon Name="history" Size="16" /> @T["History"]
+            </button>
+        </div>
+
+        @if (_tab == Tab.Songs)
+        {
+            <div class="section-tools">
+                <div class="search-field">
+                    <Icon Name="search" Size="16" />
+                    <input class="input" type="search" @bind="_search" @bind:event="oninput" placeholder="@T["Search songs"]" aria-label="@T["Search songs"]" />
+                </div>
+                <div class="segmented" role="radiogroup" aria-label="@T["Show"]">
+                    @foreach (var (f, label, count) in Filters)
+                    {
+                        <button type="button" role="radio" aria-checked="@(_filter == f ? "true" : "false")" class="@(_filter == f ? "on" : "")" @onclick="() => _filter = f">
+                            @label @if (count is not null) { <span class="count">@count</span> }
+                        </button>
+                    }
+                </div>
+            </div>
+
+            var shown = Shown.ToList();
+            @if (shown.Count == 0)
+            {
+                <p class="muted empty-line">@(_songs.Count == 0 ? T["No songs yet."] : T["No songs match."])</p>
+            }
+            else
+            {
+                <div class="table-scroll">
+                    <table class="table songs-table">
+                        <thead>
+                            <tr>
+                                <th>@T["Song"]</th>
+                                @foreach (var side in _link.Sides)
+                                {
+                                    <th>
+                                        @if (Providers.Find(side.ProviderKey) is { } p)
+                                        {
+                                            <ProviderBadge Provider="p" WithName="true" />
+                                        }
+                                    </th>
+                                }
+                                <th class="num">@T["Added"]</th>
+                                <th><span class="visually-hidden">@T["Actions"]</span></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var song in shown.Take(_songLimit))
+                            {
+                                <tr class="@(song.State == SongState.Removed ? "is-removed" : "")">
+                                    <td data-label="@T["Song"]">
+                                        <div class="song-title">@song.Title</div>
+                                        <div class="muted small">@song.Artist@(song.DurationMs is { } d ? " · " + Format.Duration(d) : "")</div>
+                                    </td>
+                                    @foreach (var ss in song.Sides)
+                                    {
+                                        var side = _link.Sides.First(x => x.Id == ss.SideId);
+                                        <td data-label="@SideLabel(side)">
+                                            <div class="match-cell">
+                                                @MatchState(song, ss)
+                                                @if (ss.SideId != song.OriginSideId)
+                                                {
+                                                    <button type="button" class="btn btn-ghost btn-icon btn-sm" title="@T["Change the match"]" aria-label="@T["Change the match"]" @onclick="() => OpenMatch(song, side)"><Icon Name="swap" Size="15" /></button>
+                                                }
+                                            </div>
+                                        </td>
+                                    }
+                                    <td class="num nowrap muted small" data-label="@T["Added"]">@Format.DateTime(song.CreatedAt, _timeZone)</td>
+                                    <td class="actions-cell">
+                                        @if (song.State == SongState.Removed)
+                                        {
+                                            <div class="row-actions">
+                                                <button type="button" class="btn btn-ghost btn-sm" disabled="@Busy" @onclick="() => RestoreAsync(song)"><Icon Name="restore" Size="15" /> @T["Restore"]</button>
+                                            </div>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                @if (shown.Count > _songLimit)
+                {
+                    <button type="button" class="btn btn-ghost" @onclick="() => _songLimit += 200">@T["Show {0} more", Math.Min(200, shown.Count - _songLimit)]</button>
+                }
+            }
+        }
+        else
+        {
+            @if (_history.Count == 0)
+            {
+                <p class="muted empty-line">@T["Nothing has happened yet."]</p>
+            }
+            else
+            {
+                <ol class="history">
+                    @foreach (var group in _history.GroupBy(e => Format.Date(e.At, _timeZone)))
+                    {
+                        <li class="history-day">
+                            <div class="history-date">@group.Key</div>
+                            <ol>
+                                @foreach (var e in group)
+                                {
+                                    <li class="history-item kind-@e.Kind.ToString().ToLowerInvariant()">
+                                        <span class="history-time num">@Format.Time(e.At, _timeZone)</span>
+                                        <span class="history-icon"><Icon Name="@EventIcon(e)" Size="15" /></span>
+                                        <span class="history-text">@EventText(e)</span>
+                                        @if (e.Kind == SyncEventKind.Removed && e.SongId is { } sid && _songs.FirstOrDefault(s => s.Id == sid) is { State: SongState.Removed } removed)
+                                        {
+                                            <button type="button" class="btn btn-ghost btn-sm" disabled="@Busy" @onclick="() => RestoreAsync(removed)"><Icon Name="restore" Size="14" /> @T["Restore"]</button>
+                                        }
+                                    </li>
+                                }
+                            </ol>
+                        </li>
+                    }
+                </ol>
+                @if (_historyMore)
+                {
+                    <button type="button" class="btn btn-ghost" @onclick="MoreHistoryAsync">@T["Older"]</button>
+                }
+            }
+        }
+    }
+}
+
+@if (_match is not null)
+{
+    <div class="modal-backdrop">
+        <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="match-title">
+            <h2 id="match-title">@T["Match on {0}", SideLabel(_match.Side)]</h2>
+            <p class="modal-sub"><strong>@_match.Song.Title</strong> · @_match.Song.Artist</p>
+            @if (_match.Song.State == SongState.Active && _match.Song.Sides.Count(x => x.Present) == _link!.Sides.Count)
+            {
+                <div class="version-pick">
+                    <span class="muted small">@T["Keep one version on both sides:"]</span>
+                    @foreach (var ss in _match.Song.Sides.Where(x => x.Present))
+                    {
+                        var side = _link.Sides.First(x => x.Id == ss.SideId);
+                        <button type="button" class="btn btn-secondary btn-sm" disabled="@Busy" title="@($"{ss.Artist} – {ss.Title}")" @onclick="() => UseVersionAsync(side)">
+                            @if (Providers.Find(side.ProviderKey) is { } vp)
+                            {
+                                <ProviderBadge Provider="vp" />
+                            }
+                            @T["{0}'s version", SideLabel(side)]
+                        </button>
+                    }
+                </div>
+            }
+            @if (_match.Candidates is null)
+            {
+                <div class="busy-line"><BrandMark Size="22" Busy="true" /> @T["Searching…"]</div>
+            }
+            else if (_match.Candidates.Count == 0)
+            {
+                <p class="muted">@T["No results. Paste a link to the song instead."]</p>
+            }
+            else
+            {
+                <ul class="candidates">
+                    @foreach (var c in _match.Candidates)
+                    {
+                        var current = _match.Song.Sides.FirstOrDefault(s => s.SideId == _match.Side.Id)?.TrackId == c.Track.TrackId;
+                        <li class="@(current ? "is-current" : "")">
+                            <div class="candidate-text">
+                                <a href="@c.Url" target="_blank" rel="noopener noreferrer" class="song-title">@c.Track.Title</a>
+                                <div class="muted small">@c.Track.Artist@(c.Track.Album is { } al ? " · " + al : "")@(c.Track.DurationMs is { } d ? " · " + Format.Duration(d) : "")</div>
+                            </div>
+                            <span class="score @(c.Score >= TrackMatcher.Confident ? "good" : c.Score < TrackMatcher.LowConfidence ? "low" : "")" title="@T["How sure Crossfade is"]">@c.Score%</span>
+                            @if (current)
+                            {
+                                <span class="tag tag-quiet">@T["Current"]</span>
+                            }
+                            else
+                            {
+                                <button type="button" class="btn btn-secondary btn-sm" disabled="@Busy" @onclick="() => ReplaceAsync(c.Track.TrackId)">@T["Use this"]</button>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+            <form class="form" @onsubmit="() => ReplaceAsync(_match.Pasted)" @onsubmit:preventDefault="true">
+                <label class="field">
+                    <span>@T["Or paste a link to the song on {0}", Providers.NameOf(_match.Side.ProviderKey)]</span>
+                    <div class="link-copy">
+                        <input class="input input-url" @bind="_match.Pasted" @bind:event="oninput" spellcheck="false" autocomplete="off"
+                               placeholder="@(Providers.Get(_match.Side.ProviderKey).TrackUrl("…"))" />
+                        <button type="submit" class="btn btn-secondary" disabled="@(Busy || string.IsNullOrWhiteSpace(_match.Pasted))">@T["Use link"]</button>
+                    </div>
+                </label>
+            </form>
+            <div class="modal-actions">
+                <button type="button" class="btn btn-ghost" @onclick="() => _match = null">@T["Close"]</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private enum Tab { Songs, History }
+    private enum Filter { All, Guesses, Missing, Removed }
+
+    private sealed class MatchEdit(SongView song, SideView side)
+    {
+        public SongView Song { get; } = song;
+        public SideView Side { get; } = side;
+        public IReadOnlyList<SyncEngine.Candidate>? Candidates { get; set; }
+        public string? Pasted { get; set; }
+    }
+
+    private LinkSummary? _link;
+    private IReadOnlyList<SongView> _songs = [];
+    private List<EventView> _history = [];
+    private bool _historyMore;
+    private SyncEngine.Preview? _preview;
+    private readonly Dictionary<(string First, string Second), SyncEngine.KeepVersion> _choices = [];
+    private string? _previewError;
+    private bool _previewShowAll;
+    private Tab _tab = Tab.Songs;
+    private Filter _filter = Filter.All;
+    private string? _search;
+    private int _songLimit = 200;
+    private string _timeZone = Regions.DefaultTimeZone;
+    private MatchEdit? _match;
+    private int _loadedId;
+    private Timer? _refresh;
+    private bool _syncRequested;
+
+    // A sync was asked for and hasn't been checked since.
+    private bool Syncing => _syncRequested && _link is { Paused: false };
+
+    private IEnumerable<(Filter, string, string?)> Filters =>
+    [
+        (Filter.All, T["All"], null),
+        (Filter.Guesses, T["Best guesses"], _songs.Count(s => s.State == SongState.Active && s.IsGuess) is > 0 and var g ? Format.Number(g) : null),
+        (Filter.Missing, T["Missing"], _songs.Count(s => s.IsMissing) is > 0 and var m ? Format.Number(m) : null),
+        (Filter.Removed, T["Removed"], _songs.Count(s => s.State == SongState.Removed) is > 0 and var r ? Format.Number(r) : null),
+    ];
+
+    private IEnumerable<SongView> Shown => _songs
+        .Where(s => _filter switch
+        {
+            Filter.Guesses => s.State == SongState.Active && s.IsGuess,
+            Filter.Missing => s.IsMissing,
+            Filter.Removed => s.State == SongState.Removed,
+            _ => s.State == SongState.Active,
+        })
+        .Where(s => string.IsNullOrWhiteSpace(_search)
+            || s.Title.Contains(_search, StringComparison.CurrentCultureIgnoreCase)
+            || s.Artist.Contains(_search, StringComparison.CurrentCultureIgnoreCase)
+            || (s.Album?.Contains(_search, StringComparison.CurrentCultureIgnoreCase) ?? false));
+
+    private string StatusLine
+    {
+        get
+        {
+            if (_link is null) return "";
+            if (_link.State == LinkState.Preview) return T["Waiting for the first sync."];
+            if (_link.Paused) return T["Paused."];
+            var parts = new List<string>();
+            parts.Add(_link.LastSyncedAt is { } synced ? T["Last change synced {0}", Format.Ago(T, synced)] : T["Nothing synced yet"]);
+            if (_link.LastCheckedAt is { } checkedAt) parts.Add(T["checked {0}", Format.Ago(T, checkedAt)]);
+            if (_link.NextCheckAt is { } next && next > DateTime.UtcNow) parts.Add(T["next check {0}", Format.In(T, next)]);
+            return string.Join(" · ", parts);
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _timeZone = (await Settings.GetAsync(await UserIdAsync(), PageToken)).TimeZone;
+        // The page follows the sync on its own: status, songs and history every 10 seconds.
+        _refresh = new Timer(_ => _ = InvokeAsync(RefreshAsync), null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId == Id) return;
+        _loadedId = Id;
+        _link = null;
+        _preview = null;
+        _previewError = null;
+        _match = null;
+        _tab = Tab.Songs;
+        _filter = Filter.All;
+        try
+        {
+            await LoadAsync();
+        }
+        catch (NotFoundException)
+        {
+            Nav.NavigateTo("");
+            return;
+        }
+        if (_link?.State == LinkState.Preview)
+            await LoadPreviewAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var userId = await UserIdAsync();
+        var previous = _link?.LastCheckedAt;
+        _link = await Links.GetAsync(userId, Id, PageToken);
+        if (_syncRequested && _link.LastCheckedAt != previous && _link.NextCheckAt > DateTime.UtcNow)
+            _syncRequested = false;
+        if (_link.State == LinkState.Active)
+        {
+            _songs = await Links.SongsAsync(userId, Id, PageToken);
+            var history = await Links.HistoryAsync(userId, Id, 100, null, PageToken);
+            // Keep older pages that were loaded.
+            _history = history.Concat(_history.Where(h => h.Id < (history.LastOrDefault()?.Id ?? 0))).ToList();
+            _historyMore = history.Count == 100 && _history.Count == history.Count || _historyMore;
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (_link is null || _match is not null || Busy) return;
+        try
+        {
+            await LoadAsync();
+            StateHasChanged();
+        }
+        catch (Exception ex) when (ex is NotFoundException or ObjectDisposedException or OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task LoadPreviewAsync()
+    {
+        _preview = null;
+        _previewError = null;
+        StateHasChanged();
+        try
+        {
+            _preview = await Links.PreviewAsync(await UserIdAsync(), Id, PageToken);
+        }
+        catch (Exception ex) when (ex is ProviderException or ProviderAuthException or ProviderQuotaException or ProviderRateLimitException or InputException or NotFoundException)
+        {
+            _previewError = ErrorText(ex);
+        }
+    }
+
+    private async Task MoreHistoryAsync()
+    {
+        var older = await Links.HistoryAsync(await UserIdAsync(), Id, 100, _history.LastOrDefault()?.Id, PageToken);
+        _history.AddRange(older);
+        _historyMore = older.Count == 100;
+    }
+
+    private async Task StartAsync()
+    {
+        var choices = _choices.Where(c => c.Value != SyncEngine.KeepVersion.Both)
+            .Select(c => new SyncEngine.PairChoice(c.Key.First, c.Key.Second, c.Value)).ToList();
+        if (await RunAsync(async () => await Links.StartAsync(await UserIdAsync(), Id, choices, PageToken)))
+        {
+            _syncRequested = true;
+            await LoadAsync();
+            await Ui.RefreshLinksAsync();
+        }
+    }
+
+    private async Task SyncNowAsync()
+    {
+        if (await RunAsync(async () => await Links.SyncNowAsync(await UserIdAsync(), Id, PageToken)))
+        {
+            _syncRequested = true;
+            Ui.Toast.Info(T["Syncing now. This page updates on its own."]);
+        }
+    }
+
+    private async Task TogglePauseAsync()
+    {
+        if (_link is null) return;
+        var pause = !_link.Paused;
+        if (await RunAsync(async () => await Links.SetPausedAsync(await UserIdAsync(), Id, pause, PageToken)))
+        {
+            if (!pause) _syncRequested = true;
+            await LoadAsync();
+            await Ui.RefreshLinksAsync();
+        }
+    }
+
+    private async Task RenameAsync()
+    {
+        if (_link is null) return;
+        var name = await Ui.Prompt.AskAsync(T["Rename link"], T["Name"], _link.Name, T["Save"]);
+        if (name is null) return;
+        if (await RunAsync(async () => await Links.RenameAsync(await UserIdAsync(), Id, name, PageToken)))
+        {
+            await LoadAsync();
+            await Ui.RefreshLinksAsync();
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_link is null) return;
+        if (!await Ui.Confirm.AskAsync(T["Delete “{0}”?", _link.Name], T["The playlists stay as they are at their services; they're just no longer kept in step. The link's history is deleted."], T["Delete link"], danger: true))
+            return;
+        if (await RunAsync(async () => await Links.DeleteAsync(await UserIdAsync(), Id, PageToken)))
+        {
+            await Ui.RefreshLinksAsync();
+            Ui.Toast.Success(T["Link deleted."]);
+            Nav.NavigateTo("");
+        }
+    }
+
+    private async Task RestoreAsync(SongView song)
+    {
+        if (await RunAsync(async () => await Links.RestoreAsync(await UserIdAsync(), song.Id, PageToken)))
+        {
+            _syncRequested = true;
+            await LoadAsync();
+            Ui.Toast.Success(T["“{0}” comes back at the next sync.", song.Title]);
+        }
+    }
+
+    private async Task OpenMatch(SongView song, SideView side)
+    {
+        _match = new MatchEdit(song, side);
+        StateHasChanged();
+        try
+        {
+            _match.Candidates = await Engine.CandidatesAsync(await UserIdAsync(), song.Id, side.Id, PageToken);
+        }
+        catch (Exception ex) when (ex is ProviderException or ProviderAuthException or ProviderQuotaException or ProviderRateLimitException or InputException or NotFoundException)
+        {
+            if (_match is not null) _match.Candidates = [];
+            Ui.Toast.Error(ErrorText(ex));
+        }
+    }
+
+    [Inject] private SyncEngine Engine { get; set; } = default!;
+
+    private async Task ReplaceAsync(string? trackIdOrLink)
+    {
+        if (_match is null || string.IsNullOrWhiteSpace(trackIdOrLink)) return;
+        var match = _match;
+        if (await RunAsync(async () => await Engine.ReplaceAsync(await UserIdAsync(), match.Song.Id, match.Side.Id, trackIdOrLink, PageToken)))
+        {
+            _match = null;
+            await LoadAsync();
+            Ui.Toast.Success(T["Match changed."]);
+        }
+    }
+
+    // One version of a pair: picking it puts it on both sides.
+    private RenderFragment PairVersion(RemoteTrack t, string providerKey, string otherKey, bool on, Action pick) => __builder =>
+    {
+        var p = Providers.Find(providerKey);
+        <div class="pair-version @(on ? "on" : "")" role="radio" tabindex="0" aria-checked="@(on ? "true" : "false")" style="--provider:@p?.Color"
+             title="@T["Use this version on both sides"]" @onclick="pick" @onkeydown="e => PickByKey(e, pick)">
+            <div class="pair-version-head">
+                @if (p is not null)
+                {
+                    <ProviderBadge Provider="p" />
+                }
+                <span class="song-title">@t.Title</span>
+                <a class="pair-listen" href="@(p?.TrackUrl(t.TrackId))" target="_blank" rel="noopener noreferrer" title="@T["Open on {0}", p?.Name ?? ""]"
+                   aria-label="@T["Open on {0}", p?.Name ?? ""]" @onclick:stopPropagation="true"><Icon Name="external" Size="13" /></a>
+            </div>
+            <div class="muted small">@t.Artist@(t.DurationMs is { } d ? " · " + Format.Duration(d) : "")</div>
+            @if (on)
+            {
+                <div class="pair-note small"><Icon Name="check" Size="13" /> @T["Replaces the {0} version", Providers.NameOf(otherKey)]</div>
+            }
+        </div>
+    };
+
+    private static void PickByKey(KeyboardEventArgs e, Action pick)
+    {
+        if (e.Key is "Enter" or " ") pick();
+    }
+
+    private async Task UseVersionAsync(SideView side)
+    {
+        if (_match is null) return;
+        var song = _match.Song;
+        if (await RunAsync(async () => await Engine.UseVersionAsync(await UserIdAsync(), song.Id, side.Id, PageToken)))
+        {
+            _match = null;
+            _syncRequested = true;
+            await LoadAsync();
+            Ui.Toast.Success(T["{0}'s version goes on both sides at the next sync.", SideLabel(side)]);
+        }
+    }
+
+    private RenderFragment MatchState(SongView song, SongSideView ss) => __builder =>
+    {
+        if (ss.Present && ss.Url is not null)
+        {
+            var guess = ss.Match == MatchKind.Search && ss.Confidence < TrackMatcher.LowConfidence;
+            <a class="match @(guess ? "is-guess" : "is-ok")" href="@ss.Url" target="_blank" rel="noopener noreferrer"
+               title="@(guess ? T["Best guess ({0}% sure): {1}", ss.Confidence, $"{ss.Artist} – {ss.Title}"] : $"{ss.Artist} – {ss.Title}")">
+                <Icon Name="@(guess ? "alert" : "check")" Size="15" />
+                <span>@(ss.Match switch { MatchKind.Origin => T["Original"], MatchKind.Isrc => T["Exact"], MatchKind.Manual => T["Picked"], _ => T["{0}%", ss.Confidence] })</span>
+            </a>
+        }
+        else if (ss.Match == MatchKind.NotFound)
+        {
+            <span class="match is-missing" title="@T["Not found; searched again tomorrow."]"><Icon Name="x" Size="15" /> @T["Not found"]</span>
+        }
+        else if (song.State == SongState.Removed)
+        {
+            <span class="match is-removed"><Icon Name="minus" Size="15" /> @T["Removed"]</span>
+        }
+        else
+        {
+            <span class="match is-pending" title="@T["Added at the next sync."]"><Icon Name="clock" Size="15" /> @T["Waiting"]</span>
+        }
+    };
+
+    private string SideName(int? sideId) =>
+        _link?.Sides.FirstOrDefault(s => s.Id == sideId) is { } s ? SideLabel(s) : T["the other side"];
+
+    // The service, and the account when the user has several there.
+    private string SideLabel(SideView s) =>
+        s.AccountName is null ? Providers.NameOf(s.ProviderKey) : $"{Providers.NameOf(s.ProviderKey)} ({s.AccountName})";
+
+    private string Song(EventView e) => e.SongTitle is null ? "" : $"“{e.SongTitle}” ({e.SongArtist})";
+
+    private string EventText(EventView e) => e.Kind switch
+    {
+        SyncEventKind.Linked => T["Link created."],
+        SyncEventKind.FirstSync => T.Plural(e.Count, "First sync done: {0} song copied.", "First sync done: {0} songs copied."),
+        SyncEventKind.Added when e.Confidence < TrackMatcher.LowConfidence => T["Added {0} to {1} as a best guess ({2}% sure).", Song(e), SideName(e.SideId), e.Confidence],
+        SyncEventKind.Added => T["Added {0} to {1}.", Song(e), SideName(e.SideId)],
+        SyncEventKind.Removed => T["Removed {0} from {1}, because it was removed on {2}.", Song(e), SideName(e.SideId),
+            SideName(int.TryParse(e.Detail, out var side) ? side : null)],
+        SyncEventKind.Restored => T["Restored {0}.", Song(e)],
+        SyncEventKind.Replaced => T["Changed the match of {0} on {1} to {2}.", Song(e), SideName(e.SideId), e.Detail ?? ""],
+        SyncEventKind.NotFound => T["Couldn't find {0} on {1}. Crossfade searches again tomorrow, or pick it by hand.", Song(e), SideName(e.SideId)],
+        SyncEventKind.QuotaWait => e.Detail ?? T["Waiting for the daily quota."],
+        SyncEventKind.Error => e.Detail ?? T["Something went wrong."],
+        _ => e.Kind.ToString(),
+    };
+
+    private static string EventIcon(EventView e) => e.Kind switch
+    {
+        SyncEventKind.Linked => "link",
+        SyncEventKind.FirstSync => "sync",
+        SyncEventKind.Added => e.Confidence < TrackMatcher.LowConfidence ? "alert" : "plus",
+        SyncEventKind.Removed => "minus",
+        SyncEventKind.Restored => "restore",
+        SyncEventKind.Replaced => "swap",
+        SyncEventKind.NotFound => "x",
+        SyncEventKind.QuotaWait => "clock",
+        _ => "alert",
+    };
+
+    public override void Dispose()
+    {
+        _refresh?.Dispose();
+        base.Dispose();
+    }
+}
