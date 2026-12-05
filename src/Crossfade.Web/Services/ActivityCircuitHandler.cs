@@ -20,9 +20,18 @@ public sealed class ActivityCircuitHandler(
         Func<CircuitInboundActivityContext, Task> next) => async context =>
     {
         _ = RecordAsync();
-        using var scope = logger.BeginScope("page /{Page} · user {UserId}", PagePath(), _userId ?? "?");
+        using var scope = logger.BeginScope(_scope ??= new PageScope(this));
         await next(context);
     };
+
+    private PageScope? _scope;
+
+    // Read when a line is written, not when the interaction starts: a click on a link navigates
+    // during the interaction, and the lines after it belong to the new page.
+    private sealed class PageScope(ActivityCircuitHandler owner)
+    {
+        public override string ToString() => $"page /{owner.PagePath()} · user {owner._userId ?? "?"}";
+    }
 
     private string PagePath()
     {

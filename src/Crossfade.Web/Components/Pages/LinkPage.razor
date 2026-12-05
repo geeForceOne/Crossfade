@@ -475,6 +475,7 @@ else
         _filter = Filter.All;
         try
         {
+            await Links.ResetQuietAsync(await UserIdAsync(), Id, PageToken);
             await LoadAsync();
         }
         catch (NotFoundException)

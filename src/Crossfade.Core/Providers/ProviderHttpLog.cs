@@ -74,14 +74,14 @@ public sealed class ProviderHttpLog(ILogger<ProviderHttpLog> logger) : Delegatin
         return text + "?" + string.Join("&", parts);
     }
 
-    // "3600 s (until 08:36:41 UTC)", or "none".
+    // "3600 s (1 h)", or "none".
     public static string RetryAfterText(HttpResponseMessage response)
     {
         var header = response.Headers.RetryAfter;
         if (header?.Delta is { } delta)
-            return $"{delta.TotalSeconds:0} s (until {DateTime.UtcNow + delta:HH:mm:ss} UTC)";
+            return $"{delta.TotalSeconds:0} s ({Logging.LogText.Duration(delta)})";
         if (header?.Date is { } date)
-            return $"until {date.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC";
+            return $"for {Logging.LogText.Duration(date.UtcDateTime - DateTime.UtcNow)}";
         return "none";
     }
 

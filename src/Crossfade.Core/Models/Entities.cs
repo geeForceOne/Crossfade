@@ -103,6 +103,10 @@ public sealed class PlaylistLink
     // Set by "Sync now" or after a change; the next tick syncs even when nothing seems changed.
     public bool ForceSync { get; set; }
 
+    // Checks in a row that found nothing to do; the check interval grows with them (1, 2, 5, 10,
+    // 15 minutes). A change, "Sync now" or opening the link or the overview starts over.
+    public int QuietChecks { get; set; }
+
     // Consecutive failed syncs and the last problem; the alert email goes out once per streak.
     public int FailureCount { get; set; }
     public string? LastError { get; set; }

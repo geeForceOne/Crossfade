@@ -99,6 +99,23 @@ public sealed partial class YouTubeMusicProvider(HttpClient http) : IMusicProvid
         return p["contentDetails"].Int("itemCount")?.ToString(CultureInfo.InvariantCulture);
     }
 
+    // The item counts of all the channel's playlists: one unit per 50 playlists.
+    public async Task<IReadOnlyDictionary<string, string?>?> GetChangeTokensAsync(IProviderSession session, CancellationToken ct)
+    {
+        var result = new Dictionary<string, string?>();
+        string? token = null;
+        do
+        {
+            var page = await GetAsync(session,
+                $"{Api}/playlists?part=contentDetails&mine=true&maxResults=50{(token is null ? "" : "&pageToken=" + token)}", Capabilities.CheckCost, ct);
+            foreach (var p in page.Items("items"))
+                if (p.Str("id") is { } id)
+                    result[id] = p["contentDetails"].Int("itemCount")?.ToString(CultureInfo.InvariantCulture);
+            token = page.Str("nextPageToken");
+        } while (token is not null);
+        return result;
+    }
+
     public async Task<IReadOnlyList<RemoteTrack>> GetTracksAsync(IProviderSession session, string playlistId, CancellationToken ct)
     {
         var result = new List<RemoteTrack>();

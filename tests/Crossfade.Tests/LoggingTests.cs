@@ -178,3 +178,43 @@ public class LoggingTests
         Assert.Equal(TimeSpan.FromMinutes(1), ConnectionService.RetryAfter(none, At));
     }
 }
+
+public class QuotaWaitTests
+{
+    [Theory]
+    [InlineData(0.5, "1 s")]
+    [InlineData(45, "45 s")]
+    [InlineData(60, "1 min")]
+    [InlineData(3599, "1 h")]
+    [InlineData(3600, "1 h")]
+    [InlineData(12828, "3 h 34 min")]
+    public void WaitsAreWrittenAsDurations(double seconds, string text) =>
+        Assert.Equal(text, LogText.Duration(TimeSpan.FromSeconds(seconds)));
+
+    [Fact]
+    public void AUsedUpQuotaWaitsAtLeastAnHourButLongerWhenAsked()
+    {
+        Assert.Equal(TimeSpan.FromHours(1), ConnectionService.LimitWait(TimeSpan.FromMinutes(1), quotaUsedUp: true));
+        Assert.Equal(TimeSpan.FromSeconds(12828), ConnectionService.LimitWait(TimeSpan.FromSeconds(12828), quotaUsedUp: true));
+        Assert.Equal(TimeSpan.FromMinutes(1), ConnectionService.LimitWait(TimeSpan.FromMinutes(1), quotaUsedUp: false));
+    }
+
+    [Fact]
+    public void AUsedUpQuotaHasItsOwnMessage()
+    {
+        var ex = new ProviderRateLimitException("Spotify", TimeSpan.FromHours(4), quotaUsedUp: true);
+        Assert.Equal("Spotify's quota for this app is used up. Try again in 4 h.", ex.Message);
+    }
+
+    [Theory]
+    [InlineData(0, 1, 1)]
+    [InlineData(1, 1, 2)]
+    [InlineData(2, 1, 5)]
+    [InlineData(3, 1, 10)]
+    [InlineData(4, 1, 15)]
+    [InlineData(9, 1, 15)]
+    [InlineData(0, 6, 6)]
+    [InlineData(4, 20, 20)]
+    public void QuietLinksAreCheckedLessOftenUpTo15Minutes(int quietChecks, int intervalMinutes, int expected) =>
+        Assert.Equal(TimeSpan.FromMinutes(expected), SyncEngine.NextWait(TimeSpan.FromMinutes(intervalMinutes), quietChecks));
+}
