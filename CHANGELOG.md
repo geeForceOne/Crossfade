@@ -1,5 +1,12 @@
 # Release notes
 
+## 1.1.1 - 2026-12-05
+
+### Fixed
+- Crossfade sends far fewer requests to Spotify, so it stays within Spotify's quota for apps in Development Mode. Links where nothing changes are checked less often, up to every 15 minutes, and every minute again as soon as something changes or you open the overview or the link. One check per account covers all its links.
+- When Spotify's quota for the app is used up, Crossfade waits as long as Spotify asks (often hours) and says so: "Spotify's quota for this app is used up. Try again in 4 hours."
+- Admin → Logs: lines name the page they came from after moving to another page, and waits are written as durations instead of UTC times.
+
 ## 1.1.0 - 2026-12-05
 
 ### New
