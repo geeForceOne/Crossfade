@@ -174,7 +174,7 @@ else
         }
         catch (Exception ex) when (ex is ProviderException or ProviderAuthException or ProviderQuotaException or ProviderRateLimitException or InputException)
         {
-            side.Error = ex is InputException ? ErrorText(ex) : ex.Message;
+            side.Error = ErrorText(ex);
         }
         finally
         {

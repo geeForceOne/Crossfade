@@ -1,0 +1,183 @@
+@page "/admin/logs"
+@attribute [Authorize(Roles = Roles.Admin)]
+@using System.Globalization
+@using Crossfade.Core.Backup
+@using Crossfade.Core.Logging
+@using Microsoft.Extensions.Logging
+@inherits AppPage
+@inject StoragePaths Paths
+@inject SettingsService Settings
+
+<PageTitle>@T["Logs"] · @AppInfo.Name</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>@T["Logs"]</h1>
+        <p class="page-sub">@T["What {0} did, newest first: every request to a music service with its answer, every sync, and every problem. One file per day, kept for {1} days.", AppInfo.Name, LogFiles.KeepDays]</p>
+    </div>
+    <div class="page-actions">
+        <button type="button" class="btn btn-secondary" @onclick="LoadAsync" disabled="@Busy"><Icon Name="restore" Size="16" /> @T["Refresh"]</button>
+        @if (_day is not null)
+        {
+            <a class="btn btn-secondary" href="@($"admin/logs/file/{Uri.EscapeDataString(_day)}")" download="@_day"><Icon Name="download" Size="16" /> @T["Download"]</a>
+        }
+    </div>
+</div>
+
+@if (_files is null)
+{
+    <p class="page-loading">…</p>
+}
+else if (_files.Count == 0)
+{
+    <p class="muted empty-line">@T["No log yet."]</p>
+}
+else
+{
+    <div class="section-tools logs-tools">
+        <select class="select" value="@_day" @onchange="DayChangedAsync" aria-label="@T["Day"]">
+            @foreach (var f in _files)
+            {
+                <option value="@f.Name">@Format.Date(f.Day) · @Format.Size(f.Size)</option>
+            }
+        </select>
+        <div class="search-field">
+            <Icon Name="search" Size="16" />
+            <input class="input" type="search" @bind="_search" @bind:event="oninput" placeholder="@T["Search the log"]" aria-label="@T["Search the log"]" />
+        </div>
+        <div class="segmented" role="radiogroup" aria-label="@T["Show"]">
+            @foreach (var (f, label) in Filters)
+            {
+                <button type="button" role="radio" aria-checked="@(_filter == f ? "true" : "false")" class="@(_filter == f ? "on" : "")" @onclick="() => _filter = f">
+                    @label <span class="count">@Format.Number(Count(f))</span>
+                </button>
+            }
+        </div>
+    </div>
+
+    var shown = Shown.ToList();
+    @if (shown.Count == 0)
+    {
+        <p class="muted empty-line">@T["No entries match."]</p>
+    }
+    else
+    {
+        @if (shown.Count > MaxShown)
+        {
+            <p class="muted small">@T["Showing the newest {0} of {1} entries. Download the file for all of them.", Format.Number(MaxShown), Format.Number(shown.Count)]</p>
+        }
+        <div class="table-scroll">
+            <table class="table logs-table">
+                <thead>
+                    <tr>
+                        <th>@T["Time"]</th>
+                        <th>@T["Level"]</th>
+                        <th>@T["Source"]</th>
+                        <th>@T["Message"]</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var e in shown.Take(MaxShown))
+                    {
+                        <tr class="@LevelClass(e.Level)">
+                            <td class="nowrap log-time">@Time(e.AtUtc)</td>
+                            <td><span class="tag @TagClass(e.Level)">@LevelName(e.Level)</span></td>
+                            <td class="small">@e.Source</td>
+                            <td class="log-message">
+                                @if (e.Context.Length > 0)
+                                {
+                                    <div class="muted log-context">@e.Context</div>
+                                }
+                                <div>@e.Message</div>
+                                @if (e.Exception is not null)
+                                {
+                                    <pre class="log-detail">@e.Exception</pre>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+}
+
+@code {
+    private const int MaxShown = 500;
+
+    private enum Filter { All, Requests, Problems }
+
+    private IReadOnlyList<LogFileInfo>? _files;
+    private string? _day;
+    private List<LogEntry> _entries = [];
+    private string? _search;
+    private Filter _filter = Filter.All;
+    private string _timeZone = Regions.DefaultTimeZone;
+
+    private IEnumerable<(Filter, string)> Filters =>
+    [
+        (Filter.All, T["All"]),
+        (Filter.Requests, T["Music service requests"]),
+        (Filter.Problems, T["Warnings and errors"]),
+    ];
+
+    private bool Matches(LogEntry e, Filter f) => f switch
+    {
+        Filter.Requests => e.Source == nameof(Crossfade.Core.Providers.ProviderHttpLog),
+        Filter.Problems => e.Level >= LogLevel.Warning,
+        _ => true,
+    };
+
+    private int Count(Filter f) => Searched.Count(e => Matches(e, f));
+
+    private IEnumerable<LogEntry> Searched => string.IsNullOrWhiteSpace(_search)
+        ? _entries
+        : _entries.Where(e => e.Message.Contains(_search, StringComparison.CurrentCultureIgnoreCase)
+            || e.Context.Contains(_search, StringComparison.CurrentCultureIgnoreCase)
+            || e.Source.Contains(_search, StringComparison.CurrentCultureIgnoreCase)
+            || (e.Exception?.Contains(_search, StringComparison.CurrentCultureIgnoreCase) ?? false));
+
+    private IEnumerable<LogEntry> Shown => Searched.Where(e => Matches(e, _filter));
+
+    protected override async Task OnInitializedAsync()
+    {
+        _timeZone = (await Settings.GetAsync(await UserIdAsync(), PageToken)).TimeZone;
+        await LoadAsync();
+    }
+
+    private Task LoadAsync() => RunAsync(async () =>
+    {
+        _files = LogFiles.List(Paths.LogsPath);
+        if (_day is null || _files.All(f => f.Name != _day))
+            _day = _files.FirstOrDefault()?.Name;
+        var entries = _day is null ? [] : await LogFiles.ReadAsync(Paths.LogsPath, _day, PageToken);
+        entries.Reverse();
+        _entries = entries;
+    });
+
+    private async Task DayChangedAsync(ChangeEventArgs e)
+    {
+        _day = e.Value?.ToString();
+        await LoadAsync();
+    }
+
+    private string Time(DateTime utc) => utc == DateTime.MinValue ? "" : Regions.LocalNow(utc, _timeZone).ToString("T", CultureInfo.CurrentCulture);
+
+    private string LevelName(LogLevel level) => level switch
+    {
+        LogLevel.Critical => T["Critical"],
+        LogLevel.Error => T["Error"],
+        LogLevel.Warning => T["Warning"],
+        LogLevel.Debug or LogLevel.Trace => T["Debug"],
+        _ => T["Info"],
+    };
+
+    private static string TagClass(LogLevel level) => level switch
+    {
+        >= LogLevel.Error => "tag-bad",
+        LogLevel.Warning => "tag-attention",
+        _ => "tag-quiet",
+    };
+
+    private static string LevelClass(LogLevel level) => level >= LogLevel.Error ? "log-error" : level == LogLevel.Warning ? "log-warning" : "";
+}

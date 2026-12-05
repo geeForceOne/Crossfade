@@ -215,8 +215,13 @@ public sealed partial class YouTubeMusicProvider(HttpClient http) : IMusicProvid
         return BareIdPattern().IsMatch(s) ? s : null;
     }
 
+    // After a 429 from the search, no search is sent until then.
+    private DateTime _searchWaitUntil;
+
     private async Task<IReadOnlyList<RemoteTrack>> MusicSearchAsync(string q, string filter, CancellationToken ct)
     {
+        if (_searchWaitUntil > DateTime.UtcNow)
+            throw new ProviderRateLimitException("YouTube Music search", _searchWaitUntil - DateTime.UtcNow);
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://music.youtube.com/youtubei/v1/search?prettyPrint=false");
         var body = new
         {
@@ -230,7 +235,11 @@ public sealed partial class YouTubeMusicProvider(HttpClient http) : IMusicProvid
         using var response = await http.SendAsync(request, ct);
         var text = await response.Content.ReadAsStringAsync(ct);
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
-            throw new ProviderRateLimitException(TimeSpan.FromMinutes(5));
+        {
+            var wait = response.Headers.RetryAfter?.Delta is { } delta && delta > TimeSpan.FromMinutes(5) ? delta : TimeSpan.FromMinutes(5);
+            _searchWaitUntil = DateTime.UtcNow + wait;
+            throw new ProviderRateLimitException("YouTube Music search", wait);
+        }
         if (!response.IsSuccessStatusCode)
             throw new ProviderException("YouTube Music search: " + ProviderHttp.ErrorText(response.StatusCode, text));
         return ParseSearch(JsonNode.Parse(text));

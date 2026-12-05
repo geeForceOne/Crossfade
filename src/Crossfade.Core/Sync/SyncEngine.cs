@@ -101,9 +101,13 @@ public sealed class SyncEngine(
     private async Task SyncLinkAsync(int linkId, IReadOnlyDictionary<string, int> minutes, CancellationToken ct)
     {
         var gate = Lock(linkId);
+        using var scope = logger.BeginScope("link {LinkId}", linkId);
         // The UI is changing this link right now; it's synced next tick.
         if (!await gate.WaitAsync(0, ct))
+        {
+            logger.LogInformation("Skipped: the link is being changed on a page; next minute");
             return;
+        }
         try
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -117,6 +121,9 @@ public sealed class SyncEngine(
             {
                 var pass = new Pass(db, link, now);
                 await RunPassAsync(pass, ct);
+                logger.LogInformation("Checked in {Ms} ms: read {Read}, added {Added}, removed {Removed}{Unfinished}",
+                    pass.Clock.ElapsedMilliseconds, pass.Read.Count == 0 ? "nothing (no changes)" : string.Join(" and ", pass.Read),
+                    pass.Added, pass.Removed, pass.Unfinished ? "; not finished, continues right away" : "");
                 link.LastCheckedAt = now;
                 if (pass.Changed)
                     link.LastSyncedAt = UtcNow;
@@ -155,18 +162,22 @@ public sealed class SyncEngine(
         {
             case ProviderAuthException:
                 // The connection's own notice and email cover this.
+                logger.LogWarning("Sync stopped: {Reason}", ex.Message);
                 link.LastError = ex.Message;
                 link.NextCheckAt = now + interval;
                 break;
             case ProviderRateLimitException rate:
+                logger.LogWarning("Sync waits until {Until:HH:mm:ss} UTC: {Service} asked to slow down", rate.Until, rate.Service);
                 link.NextCheckAt = now + rate.RetryAfter;
                 break;
             case ProviderQuotaException:
+                logger.LogWarning("Sync waits 30 minutes: {Reason}", ex.Message);
                 link.LastError = ex.Message;
                 link.NextCheckAt = now + TimeSpan.FromMinutes(30);
                 await AddQuotaWaitOnceAsync(db, link, ex.Message, ct);
                 break;
             case MassRemovalException mass:
+                logger.LogWarning("Link paused: {Reason}", mass.Message);
                 link.Paused = true;
                 link.LastError = mass.Message;
                 db.SyncEvents.Add(new SyncEvent { LinkId = link.Id, Kind = SyncEventKind.Error, SideId = mass.SideId, Count = mass.Count, Detail = Trim(mass.Message) });
@@ -209,6 +220,8 @@ public sealed class SyncEngine(
         public bool Changed { get; set; }
         public bool Unfinished { get; set; }
         public int Added { get; set; }
+        public int Removed { get; set; }
+        public List<string> Read { get; } = [];
         public Stopwatch Clock { get; } = Stopwatch.StartNew();
 
         public void Event(SyncEventKind kind, Song? song = null, int? sideId = null, int? confidence = null, string? detail = null, int count = 0) =>
@@ -234,7 +247,10 @@ public sealed class SyncEngine(
             var token = await provider.GetChangeTokenAsync(pass.Sessions[side.Id], side.PlaylistId, ct);
             var stale = provider.Capabilities.WeakChangeToken && side.LastReadAt is { } read && pass.Now - read >= TimeSpan.FromMinutes(provider.Capabilities.FullReadMinutes);
             if (pass.Link.ForceSync || side.LastReadAt is null || token is null || token != side.ChangeToken || stale)
+            {
                 reads[side] = (await provider.GetTracksAsync(pass.Sessions[side.Id], side.PlaylistId, ct), token);
+                pass.Read.Add($"{provider.Name} ({reads[side].Tracks.Count} songs)");
+            }
         }
 
         // 2. Reconcile, after checking no read lost many songs at once.
@@ -550,6 +566,7 @@ public sealed class SyncEngine(
             {
                 item.Present = false;
                 item.ItemId = null;
+                pass.Removed++;
                 pass.Event(SyncEventKind.Removed, song, side.Id, detail: song.RemovedOnSideId?.ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
             pass.Changed = true;
