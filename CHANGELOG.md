@@ -1,5 +1,13 @@
 # Release notes
 
+## 1.1.0 - 2026-12-05
+
+### New
+- Admin → Logs: what Crossfade did, newest first. Every request to a music service with its answer, every sync, and every problem. Search, filter and download; one file per day, kept for 14 days.
+
+### Fixed
+- When a service asks Crossfade to slow down, nothing more is sent to it until the wait it asked for is over, from any link or page. The message names the service and says how long to wait.
+
 ## 1.0.1 - 2026-12-03
 
 ### Fixed
