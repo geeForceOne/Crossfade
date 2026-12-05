@@ -98,6 +98,13 @@ public static class Endpoints
                 ? Results.File(path, "application/zip", name)
                 : Results.NotFound())
             .RequireAuthorization(p => p.RequireRole(Roles.Admin));
+
+        // Downloads one day's log file; admins only.
+        endpoints.MapGet("/admin/logs/file/{name}", (string name, StoragePaths paths) =>
+            Crossfade.Core.Logging.LogFiles.PathOf(paths.LogsPath, name) is { } path
+                ? Results.Stream(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), "text/plain; charset=utf-8", name)
+                : Results.NotFound())
+            .RequireAuthorization(p => p.RequireRole(Roles.Admin));
     }
 
     private static bool IsLocal(string? url) =>

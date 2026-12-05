@@ -2,6 +2,7 @@ using Crossfade.Core.Data;
 using Crossfade.Core.Models;
 using Crossfade.Core.Providers;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace Crossfade.Core.Sync;
 
@@ -34,7 +35,8 @@ public sealed record HomepageStats(int Links, int Active, int Problems, int Song
 
 // The user's links: create, list, details and history, and the actions on them.
 public sealed class LinkService(
-    IDbContextFactory<AppDbContext> dbFactory, ProviderRegistry providers, ConnectionService connections, SyncEngine engine, TimeProvider time)
+    IDbContextFactory<AppDbContext> dbFactory, ProviderRegistry providers, ConnectionService connections, SyncEngine engine, TimeProvider time,
+    ILogger<LinkService> logger)
 {
     public async Task<IReadOnlyList<LinkSummary>> ListAsync(string userId, CancellationToken ct = default)
     {
@@ -126,6 +128,7 @@ public sealed class LinkService(
         var provider = providers.Get(providerKey);
         var session = await connections.SessionAsync(userId, connectionId, ct);
         var all = await provider.GetPlaylistsAsync(session, ct);
+        logger.LogInformation("Loaded {Count} playlists of {Provider} connection {ConnectionId} for the playlist picker", all.Count, provider.Name, connectionId);
         var used = await db.LinkSides.Where(s => s.Link!.UserId == userId && s.ProviderKey == providerKey).Select(s => s.PlaylistId).ToListAsync(ct);
         return all.Where(p => p.Editable && !used.Contains(p.Id)).OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
     }

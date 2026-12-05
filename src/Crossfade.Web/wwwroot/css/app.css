@@ -620,6 +620,17 @@ td.num, th.num, .num.right { text-align: right; }
 .tag-good { border-color: color-mix(in srgb, var(--good) 45%, transparent); color: var(--good); background: var(--good-soft); }
 .tag-attention { border-color: color-mix(in srgb, var(--attention) 45%, transparent); color: var(--attention); background: var(--attention-soft); }
 .attention, .attention-text { color: var(--attention); }
+.tag-bad { border-color: color-mix(in srgb, var(--bad) 45%, transparent); color: var(--bad); background: var(--bad-soft); }
+
+/* Admin → Logs */
+.logs-tools .select { width: auto; flex: 0 0 auto; }
+.logs-table td { padding: 7px 10px; font-size: var(--t-sm); }
+.logs-table .log-time { font-variant-numeric: tabular-nums; color: var(--pencil); }
+.logs-table .log-context { font-family: var(--font-ui); margin-bottom: 2px; }
+.logs-table .log-message { font-family: var(--font-code); font-size: var(--t-xs); overflow-wrap: anywhere; white-space: pre-wrap; width: 100%; }
+.logs-table tr.log-warning td { background: var(--attention-soft); }
+.logs-table tr.log-error td { background: var(--bad-soft); }
+.log-detail { margin: 6px 0 0; padding: 8px; border: 1px solid var(--rule); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--t-xs); max-height: 320px; overflow: auto; }
 .input-url { font-family: var(--font-code); font-size: var(--t-sm); }
 .actions .btn-lg { width: auto; }
 .empty-line { padding: 24px 0; }

@@ -6,6 +6,9 @@ public sealed record StoragePaths(string DataDirectory, string DatabasePath, str
     // A restore waits here until the next start, when nothing has the database open.
     public string PendingRestorePath => Path.Combine(DataDirectory, "restore-pending");
 
+    // The app's log, one file per day (Admin → Logs).
+    public string LogsPath => Path.Combine(DataDirectory, "logs");
+
     // Uploaded backups are checked here before they're used.
     public string StagingPath => Path.Combine(DataDirectory, "restore-staging");
 
@@ -21,7 +24,7 @@ public sealed record StoragePaths(string DataDirectory, string DatabasePath, str
 
     public void CreateDirectories()
     {
-        foreach (var dir in new[] { DataDirectory, Path.GetDirectoryName(DatabasePath)!, KeysPath, BackupsPath })
+        foreach (var dir in new[] { DataDirectory, Path.GetDirectoryName(DatabasePath)!, KeysPath, BackupsPath, LogsPath })
             Directory.CreateDirectory(dir);
     }
 }

@@ -24,6 +24,10 @@ var paths = StoragePaths.From(storage["DataDirectory"] ?? "data", storage["Datab
     builder.Environment.ContentRootPath);
 paths.CreateDirectories();
 
+// Besides the console (docker logs), the log goes to one file per day in the data volume, shown on
+// Admin → Logs.
+builder.Logging.AddProvider(new Crossfade.Core.Logging.FileLoggerProvider(paths.LogsPath));
+
 // A restore prepared on the Backups page is swapped in now, before anything opens the files.
 using (var startupLog = LoggerFactory.Create(b => b.AddConsole()))
     BackupService.ApplyPendingRestore(paths, startupLog.CreateLogger("Restore"));

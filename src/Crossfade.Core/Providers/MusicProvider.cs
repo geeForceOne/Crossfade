@@ -93,10 +93,13 @@ public interface IMusicProvider
 // The provider no longer accepts the account's sign-in; the user has to connect again.
 public sealed class ProviderAuthException(string message) : Exception(message);
 
-// The provider asked to slow down; nothing more is sent to it until RetryAfter has passed.
-public sealed class ProviderRateLimitException(TimeSpan retryAfter) : Exception("The service asked to slow down.")
+// The provider asked to slow down (HTTP 429); nothing more is sent to it until Until has passed.
+public sealed class ProviderRateLimitException(string service, TimeSpan retryAfter)
+    : Exception($"{service} asked to slow down; nothing is sent to it for {Math.Ceiling(retryAfter.TotalMinutes):0} min.")
 {
+    public string Service { get; } = service;
     public TimeSpan RetryAfter { get; } = retryAfter;
+    public DateTime Until { get; } = DateTime.UtcNow + retryAfter;
 }
 
 // Not enough of the provider's daily quota is left; it resets at the start of the provider's day.

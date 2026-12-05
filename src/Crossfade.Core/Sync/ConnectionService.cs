@@ -31,6 +31,10 @@ public sealed class ConnectionService(
     private readonly ITimeLimitedDataProtector _state = protection.CreateProtector("Crossfade.OAuthState").ToTimeLimitedDataProtector();
     private readonly ConcurrentDictionary<int, SemaphoreSlim> _refreshLocks = new();
 
+    // Per provider: after a 429, nothing is sent to it until then. A service's limit counts the whole
+    // app (its client ID), so one link's or page's refusal holds back all of them.
+    private readonly ConcurrentDictionary<string, DateTime> _waitUntil = new();
+
     // --- App registrations (Admin settings) ---
 
     public async Task<IReadOnlyList<ProviderAppView>> GetAppsAsync(CancellationToken ct = default)
@@ -248,6 +252,12 @@ public sealed class ConnectionService(
 
     private async Task<HttpResponseMessage> SendAsync(IMusicProvider provider, int connectionId, Func<HttpRequestMessage> make, int units, CancellationToken ct)
     {
+        using var scope = logger.BeginScope("{Provider} connection {ConnectionId}", provider.Name, connectionId);
+        if (_waitUntil.TryGetValue(provider.Key, out var until) && until > DateTime.UtcNow)
+        {
+            logger.LogInformation("Not sent: {Provider} asked to wait until {Until:HH:mm:ss} UTC", provider.Name, until);
+            throw new ProviderRateLimitException(provider.Name, until - DateTime.UtcNow);
+        }
         if (units > 0 && !await quota.TryUseAsync(provider, units, ct))
             throw new ProviderQuotaException(provider.Name);
 
@@ -277,17 +287,21 @@ public sealed class ConnectionService(
         return await http.SendAsync(request, ct);
     }
 
-    // 429 and Google's quota refusals become exceptions the sync engine waits out.
+    // 429 and Google's quota refusals become exceptions the sync engine waits out. The request
+    // itself, with Retry-After and the body, is logged by ProviderHttpLog.
     private async Task CheckLimitsAsync(IMusicProvider provider, HttpResponseMessage response, CancellationToken ct)
     {
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
         {
-            var retry = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1);
+            var retry = RetryAfter(response, DateTime.UtcNow);
             var body = await response.Content.ReadAsStringAsync(ct);
             response.Dispose();
             if (body.Contains("QUOTA_EXCEEDED", StringComparison.Ordinal))
                 retry = TimeSpan.FromHours(1);
-            throw new ProviderRateLimitException(retry);
+            var until = DateTime.UtcNow + retry;
+            _waitUntil.AddOrUpdate(provider.Key, until, (_, old) => old > until ? old : until);
+            logger.LogWarning("{Provider} asked to slow down: nothing is sent to it until {Until:HH:mm:ss} UTC ({Seconds:0} s)", provider.Name, until, retry.TotalSeconds);
+            throw new ProviderRateLimitException(provider.Name, retry);
         }
         if (response.StatusCode == HttpStatusCode.Forbidden)
         {
@@ -300,6 +314,14 @@ public sealed class ConnectionService(
                 throw new ProviderQuotaException(provider.Name);
             }
         }
+    }
+
+    // How long a 429 asks to wait: Retry-After in seconds or as a date, else a minute.
+    internal static TimeSpan RetryAfter(HttpResponseMessage response, DateTime utcNow)
+    {
+        var header = response.Headers.RetryAfter;
+        var wait = header?.Delta ?? (header?.Date is { } date ? date.UtcDateTime - utcNow : TimeSpan.FromMinutes(1));
+        return wait < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : wait;
     }
 
     private sealed class ConnectionSession(ConnectionService owner, IMusicProvider provider, int connectionId) : IProviderSession

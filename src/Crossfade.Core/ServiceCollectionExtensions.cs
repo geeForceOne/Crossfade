@@ -32,8 +32,10 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<WhatsNewService>();
         services.AddSingleton<AdminStatisticsService>();
 
-        // Music services: one HttpClient for all of them. A new service is one more line here.
-        services.AddSingleton(new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
+        // Music services: one HttpClient for all of them, which logs every request. A new service is
+        // one more line here.
+        services.AddSingleton<ProviderHttpLog>();
+        services.AddSingleton(sp => new HttpClient(sp.GetRequiredService<ProviderHttpLog>()) { Timeout = TimeSpan.FromSeconds(30) });
         services.AddSingleton<IMusicProvider, SpotifyProvider>();
         services.AddSingleton<IMusicProvider, YouTubeMusicProvider>();
         services.AddSingleton<ProviderRegistry>();
