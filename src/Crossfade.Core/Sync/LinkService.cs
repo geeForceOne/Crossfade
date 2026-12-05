@@ -222,6 +222,10 @@ public sealed class LinkService(
         if (!paused) engine.Wake();
     }
 
+    // The user opened the overview (linkId null) or a link: quiet links are checked every minute again.
+    public Task ResetQuietAsync(string userId, int? linkId, CancellationToken ct = default) =>
+        engine.ResetQuietAsync(userId, linkId, ct);
+
     public async Task SyncNowAsync(string userId, int linkId, CancellationToken ct = default)
     {
         await UpdateAsync(userId, linkId, l =>

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using Crossfade.Core.Data;
+using Crossfade.Core.Logging;
 using Crossfade.Core.Models;
 using Crossfade.Core.Providers;
 using Microsoft.EntityFrameworkCore;
@@ -26,7 +27,17 @@ public sealed class SyncEngine(
     // A single link gets at most this long per tick, so one big first sync doesn't hold up the others.
     private static readonly TimeSpan TimePerLink = TimeSpan.FromMinutes(3);
 
+    // Minutes between checks of a link while they find nothing to do (PlaylistLink.QuietChecks).
+    private static readonly int[] QuietMinutes = [1, 2, 5, 10, 15];
+
+    // Even a link that isn't due is checked when the account check of its playlists is read anyway,
+    // as long as it is due within this time.
+    private static readonly TimeSpan JoinWithin = TimeSpan.FromMinutes(15);
+
     private readonly ConcurrentDictionary<int, SemaphoreSlim> _locks = new();
+
+    // Per connection: how many pages its last account check took.
+    private readonly ConcurrentDictionary<int, int> _accountPages = new();
 
     private DateTime UtcNow => time.GetUtcNow().UtcDateTime;
 
@@ -35,16 +46,89 @@ public sealed class SyncEngine(
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var configured = Math.Max(1, await db.SiteSettings.Select(s => (int?)s.SyncMinutes).FirstOrDefaultAsync(ct) ?? 1);
         var now = UtcNow;
-        var due = await db.Links.AsNoTracking()
-            .Where(l => l.State == LinkState.Active && !l.Paused && (l.ForceSync || l.NextCheckAt == null || l.NextCheckAt <= now))
-            .OrderBy(l => l.NextCheckAt).Select(l => l.Id).ToListAsync(ct);
+        var active = await db.Links.AsNoTracking().Where(l => l.State == LinkState.Active && !l.Paused)
+            .Select(l => new { l.Id, l.NextCheckAt, l.ForceSync, Connections = l.Sides.Select(s => s.ConnectionId).ToList() })
+            .ToListAsync(ct);
+        var due = active.Where(l => l.ForceSync || l.NextCheckAt == null || l.NextCheckAt <= now).OrderBy(l => l.NextCheckAt).ToList();
         if (due.Count == 0)
             return 0;
         var minutes = await CheckMinutesAsync(db, configured, ct);
-        foreach (var id in due)
-            await SyncLinkAsync(id, minutes, ct);
-        return due.Count;
+
+        // One check per account instead of one per playlist, where the account has more playlists
+        // to check than its check takes pages. Links due soon on such accounts come along.
+        var dueConnections = due.SelectMany(l => l.Connections).ToHashSet();
+        var soon = active.Except(due).Where(l => l.NextCheckAt <= now + JoinWithin && l.Connections.All(dueConnections.Contains)).ToList();
+        var sides = due.Concat(soon).SelectMany(l => l.Connections).GroupBy(c => c).ToDictionary(g => g.Key, g => g.Count());
+        var shared = dueConnections.Where(c => sides[c] > _accountPages.GetValueOrDefault(c, 1)).ToHashSet();
+        var along = soon.Where(l => l.Connections.All(shared.Contains)).ToList();
+        var tokens = shared.Count > 0 ? new AccountTokens(shared, _accountPages) : null;
+
+        if (shared.Count > 0)
+            logger.LogInformation("One check per account for connection {Connections}; due: links {Due}{Along}",
+                string.Join(", ", shared), string.Join(", ", due.Select(l => l.Id)),
+                along.Count > 0 ? "; along: links " + string.Join(", ", along.Select(l => l.Id)) : "");
+        foreach (var link in due)
+            await SyncLinkAsync(link.Id, minutes, tokens, ct);
+        foreach (var link in along)
+            await SyncLinkAsync(link.Id, minutes, tokens, ct);
+        return due.Count + along.Count;
     }
+
+    // The account checks of one tick, read once per connection on first use.
+    private sealed class AccountTokens(IReadOnlySet<int> connections, ConcurrentDictionary<int, int> pages)
+    {
+        private readonly Dictionary<int, IReadOnlyDictionary<string, string?>?> _read = [];
+
+        public async Task<(bool Found, string? Token)> TryGetAsync(LinkSide side, IMusicProvider provider, IProviderSession session, CancellationToken ct)
+        {
+            if (!connections.Contains(side.ConnectionId))
+                return (false, null);
+            if (!_read.TryGetValue(side.ConnectionId, out var tokens))
+            {
+                tokens = await provider.GetChangeTokensAsync(session, ct);
+                _read[side.ConnectionId] = tokens;
+                var size = Math.Max(1, provider.Capabilities.ReadPageSize);
+                pages[side.ConnectionId] = tokens is null ? int.MaxValue : Math.Max(1, (tokens.Count + size - 1) / size);
+            }
+            return tokens is not null && tokens.TryGetValue(side.PlaylistId, out var token) ? (true, token) : (false, null);
+        }
+    }
+
+    // Opening the overview (linkId null) or a link page: the user is looking, so checks go back
+    // to every minute (or the provider's quota interval). Links waiting out a problem keep waiting.
+    public async Task ResetQuietAsync(string userId, int? linkId, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var links = await db.Links.Include(l => l.Sides)
+            .Where(l => l.UserId == userId && (linkId == null || l.Id == linkId) && l.State == LinkState.Active && !l.Paused
+                && l.QuietChecks > 0 && l.FailureCount == 0 && l.LastError == null)
+            .ToListAsync(ct);
+        if (links.Count == 0)
+            return;
+        var minutes = await CheckMinutesAsync(db, await GetSyncMinutesAsync(ct), ct);
+        var now = UtcNow;
+        foreach (var link in links)
+        {
+            if (link.Sides.Any(s => connections.WaitingUntil(s.ProviderKey) is not null))
+                continue;
+            link.QuietChecks = 0;
+            var next = (link.LastCheckedAt ?? now) + BaseInterval(link, minutes);
+            if (next < now) next = now;
+            if (link.NextCheckAt > next)
+                link.NextCheckAt = next;
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
+    // The wait after a check: the quiet step, or the provider's interval where that is longer.
+    internal static TimeSpan NextWait(TimeSpan interval, int quietChecks)
+    {
+        var quiet = TimeSpan.FromMinutes(QuietMinutes[Math.Clamp(quietChecks, 0, QuietMinutes.Length - 1)]);
+        return interval > quiet ? interval : quiet;
+    }
+
+    private static TimeSpan BaseInterval(PlaylistLink link, IReadOnlyDictionary<string, int> minutes) =>
+        TimeSpan.FromMinutes(link.Sides.Select(s => minutes.GetValueOrDefault(s.ProviderKey, 1)).DefaultIfEmpty(1).Max());
 
     // Minutes between checks per provider: the configured interval, or longer where a daily quota
     // couldn't pay for checking every playlist that often.
@@ -98,7 +182,7 @@ public sealed class SyncEngine(
         }
     }
 
-    private async Task SyncLinkAsync(int linkId, IReadOnlyDictionary<string, int> minutes, CancellationToken ct)
+    private async Task SyncLinkAsync(int linkId, IReadOnlyDictionary<string, int> minutes, AccountTokens? tokens, CancellationToken ct)
     {
         var gate = Lock(linkId);
         using var scope = logger.BeginScope("link {LinkId}", linkId);
@@ -115,15 +199,18 @@ public sealed class SyncEngine(
             if (link is null || link.Paused || link.State != LinkState.Active)
                 return;
             var now = UtcNow;
-            var interval = TimeSpan.FromMinutes(link.Sides.Select(s => minutes.GetValueOrDefault(s.ProviderKey, 1)).DefaultIfEmpty(1).Max());
+            var interval = BaseInterval(link, minutes);
             var wasFailing = link.FailureCount > 0 || link.LastError is not null;
             try
             {
-                var pass = new Pass(db, link, now);
+                var pass = new Pass(db, link, now) { Tokens = tokens };
                 await RunPassAsync(pass, ct);
-                logger.LogInformation("Checked in {Ms} ms: read {Read}, added {Added}, removed {Removed}{Unfinished}",
+                var quiet = !link.ForceSync && !pass.Changed && pass.Added == 0 && pass.Removed == 0 && !pass.Unfinished;
+                link.QuietChecks = quiet ? Math.Min(link.QuietChecks + 1, QuietMinutes.Length - 1) : 0;
+                var wait = NextWait(interval, link.QuietChecks);
+                logger.LogInformation("Checked in {Ms} ms: read {Read}, added {Added}, removed {Removed}{Next}",
                     pass.Clock.ElapsedMilliseconds, pass.Read.Count == 0 ? "nothing (no changes)" : string.Join(" and ", pass.Read),
-                    pass.Added, pass.Removed, pass.Unfinished ? "; not finished, continues right away" : "");
+                    pass.Added, pass.Removed, pass.Unfinished ? "; not finished, continues right away" : $"; next check in {LogText.Duration(wait)}");
                 link.LastCheckedAt = now;
                 if (pass.Changed)
                     link.LastSyncedAt = UtcNow;
@@ -131,7 +218,7 @@ public sealed class SyncEngine(
                 link.LastError = null;
                 link.AlertSent = false;
                 link.ForceSync = false;
-                link.NextCheckAt = pass.Unfinished ? UtcNow : now + interval;
+                link.NextCheckAt = pass.Unfinished ? UtcNow : now + wait;
                 await db.SaveChangesAsync(ct);
                 if (wasFailing)
                     await alerts.LinkFixedAsync(link.Id, ct);
@@ -167,7 +254,7 @@ public sealed class SyncEngine(
                 link.NextCheckAt = now + interval;
                 break;
             case ProviderRateLimitException rate:
-                logger.LogWarning("Sync waits until {Until:HH:mm:ss} UTC: {Service} asked to slow down", rate.Until, rate.Service);
+                logger.LogWarning("Sync waits {Wait}: {Reason}", LogText.Duration(rate.RetryAfter), rate.Message);
                 link.NextCheckAt = now + rate.RetryAfter;
                 break;
             case ProviderQuotaException:
@@ -216,6 +303,7 @@ public sealed class SyncEngine(
         public DateTime Now { get; } = now;
         public List<LinkSide> Sides { get; } = link.Sides.OrderBy(s => s.Position).ToList();
         public Dictionary<int, IProviderSession> Sessions { get; } = [];
+        public AccountTokens? Tokens { get; init; }
         public List<Song> Songs { get; set; } = [];
         public bool Changed { get; set; }
         public bool Unfinished { get; set; }
@@ -244,7 +332,9 @@ public sealed class SyncEngine(
         foreach (var side in pass.Sides)
         {
             var provider = providers.Get(side.ProviderKey);
-            var token = await provider.GetChangeTokenAsync(pass.Sessions[side.Id], side.PlaylistId, ct);
+            var (found, token) = pass.Tokens is null ? (false, null) : await pass.Tokens.TryGetAsync(side, provider, pass.Sessions[side.Id], ct);
+            if (!found)
+                token = await provider.GetChangeTokenAsync(pass.Sessions[side.Id], side.PlaylistId, ct);
             var stale = provider.Capabilities.WeakChangeToken && side.LastReadAt is { } read && pass.Now - read >= TimeSpan.FromMinutes(provider.Capabilities.FullReadMinutes);
             if (pass.Link.ForceSync || side.LastReadAt is null || token is null || token != side.ChangeToken || stale)
             {

@@ -151,6 +151,8 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        // The user is looking: quiet links are checked every minute again.
+        await Links.ResetQuietAsync(await UserIdAsync(), null, PageToken);
         await LoadAsync();
         _refresh = new Timer(_ => _ = InvokeAsync(async () =>
         {

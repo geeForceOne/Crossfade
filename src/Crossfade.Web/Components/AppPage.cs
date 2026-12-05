@@ -88,6 +88,7 @@ public abstract class AppPage : ComponentBase, IDisposable
         EmailException => ex.Message,
         ProviderException or ProviderAuthException => ex.Message,
         ProviderQuotaException => T["The daily quota of the service is used up. It resets at midnight Pacific time."],
+        ProviderRateLimitException { QuotaUsedUp: true } rate => T["{0}'s quota for this app is used up. Try again {1}.", rate.Service, Format.In(T, rate.Until)],
         ProviderRateLimitException rate => rate.RetryAfter <= TimeSpan.FromMinutes(1)
             ? T["{0} asked to slow down. Try again in a minute.", rate.Service]
             : T["{0} asked to slow down. Try again {1}.", rate.Service, Format.In(T, rate.Until)],

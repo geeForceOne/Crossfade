@@ -80,6 +80,22 @@ public sealed partial class SpotifyProvider(HttpClient http) : IMusicProvider
     public async Task<string?> GetChangeTokenAsync(IProviderSession session, string playlistId, CancellationToken ct) =>
         (await GetAsync(session, $"{Api}/playlists/{playlistId}?fields=snapshot_id", ct)).Str("snapshot_id");
 
+    // /me/playlists lists each playlist with its snapshot_id, 50 per page.
+    public async Task<IReadOnlyDictionary<string, string?>?> GetChangeTokensAsync(IProviderSession session, CancellationToken ct)
+    {
+        var result = new Dictionary<string, string?>();
+        string? url = $"{Api}/me/playlists?limit=50";
+        while (url is not null)
+        {
+            var page = await GetAsync(session, url, ct);
+            foreach (var p in page.Items("items"))
+                if (p.Str("id") is { } id)
+                    result[id] = p.Str("snapshot_id");
+            url = page.Str("next");
+        }
+        return result;
+    }
+
     public async Task<IReadOnlyList<RemoteTrack>> GetTracksAsync(IProviderSession session, string playlistId, CancellationToken ct)
     {
         var result = new List<RemoteTrack>();

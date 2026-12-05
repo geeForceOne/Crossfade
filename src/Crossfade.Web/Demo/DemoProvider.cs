@@ -37,6 +37,9 @@ public sealed class DemoProvider(IMusicProvider real, DemoCatalog catalog) : IMu
     public Task<string?> GetChangeTokenAsync(IProviderSession session, string playlistId, CancellationToken ct) =>
         Task.FromResult<string?>(catalog.ChangeToken(Key, playlistId));
 
+    public Task<IReadOnlyDictionary<string, string?>?> GetChangeTokensAsync(IProviderSession session, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyDictionary<string, string?>?>(catalog.Playlists(Key).ToDictionary(p => p.Id, p => (string?)catalog.ChangeToken(Key, p.Id)));
+
     public Task<IReadOnlyList<RemoteTrack>> GetTracksAsync(IProviderSession session, string playlistId, CancellationToken ct) =>
         Task.FromResult(catalog.Tracks(Key, playlistId));
 

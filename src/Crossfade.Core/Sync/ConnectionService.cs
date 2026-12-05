@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using Crossfade.Core.Data;
+using Crossfade.Core.Logging;
 using Crossfade.Core.Models;
 using Crossfade.Core.Providers;
 using Crossfade.Core.Security;
@@ -33,7 +34,13 @@ public sealed class ConnectionService(
 
     // Per provider: after a 429, nothing is sent to it until then. A service's limit counts the whole
     // app (its client ID), so one link's or page's refusal holds back all of them.
-    private readonly ConcurrentDictionary<string, DateTime> _waitUntil = new();
+    private readonly ConcurrentDictionary<string, Wait> _waitUntil = new();
+
+    private sealed record Wait(DateTime Until, bool QuotaUsedUp);
+
+    // Until when nothing is sent to the provider after a 429, or null.
+    public DateTime? WaitingUntil(string providerKey) =>
+        _waitUntil.TryGetValue(providerKey, out var wait) && wait.Until > DateTime.UtcNow ? wait.Until : null;
 
     // --- App registrations (Admin settings) ---
 
@@ -253,10 +260,11 @@ public sealed class ConnectionService(
     private async Task<HttpResponseMessage> SendAsync(IMusicProvider provider, int connectionId, Func<HttpRequestMessage> make, int units, CancellationToken ct)
     {
         using var scope = logger.BeginScope("{Provider} connection {ConnectionId}", provider.Name, connectionId);
-        if (_waitUntil.TryGetValue(provider.Key, out var until) && until > DateTime.UtcNow)
+        if (_waitUntil.TryGetValue(provider.Key, out var wait) && wait.Until > DateTime.UtcNow)
         {
-            logger.LogInformation("Not sent: {Provider} asked to wait until {Until:HH:mm:ss} UTC", provider.Name, until);
-            throw new ProviderRateLimitException(provider.Name, until - DateTime.UtcNow);
+            var left = wait.Until - DateTime.UtcNow;
+            logger.LogInformation("Not sent: {Provider} asked to wait, {Left} left", provider.Name, LogText.Duration(left));
+            throw new ProviderRateLimitException(provider.Name, left, wait.QuotaUsedUp);
         }
         if (units > 0 && !await quota.TryUseAsync(provider, units, ct))
             throw new ProviderQuotaException(provider.Name);
@@ -296,12 +304,15 @@ public sealed class ConnectionService(
             var retry = RetryAfter(response, DateTime.UtcNow);
             var body = await response.Content.ReadAsStringAsync(ct);
             response.Dispose();
-            if (body.Contains("QUOTA_EXCEEDED", StringComparison.Ordinal))
-                retry = TimeSpan.FromHours(1);
-            var until = DateTime.UtcNow + retry;
-            _waitUntil.AddOrUpdate(provider.Key, until, (_, old) => old > until ? old : until);
-            logger.LogWarning("{Provider} asked to slow down: nothing is sent to it until {Until:HH:mm:ss} UTC ({Seconds:0} s)", provider.Name, until, retry.TotalSeconds);
-            throw new ProviderRateLimitException(provider.Name, retry);
+            // The app's quota is used up: at least an hour (Google sends no Retry-After), or
+            // longer when the service says so (Spotify: hours).
+            var quotaUsedUp = body.Contains("QUOTA_EXCEEDED", StringComparison.Ordinal);
+            retry = LimitWait(retry, quotaUsedUp);
+            var wait = new Wait(DateTime.UtcNow + retry, quotaUsedUp);
+            _waitUntil.AddOrUpdate(provider.Key, wait, (_, old) => old.Until > wait.Until ? old : wait);
+            logger.LogWarning("{Provider} {What}: nothing is sent to it for {Wait}", provider.Name,
+                quotaUsedUp ? "says the app's quota is used up" : "asked to slow down", LogText.Duration(retry));
+            throw new ProviderRateLimitException(provider.Name, retry, quotaUsedUp);
         }
         if (response.StatusCode == HttpStatusCode.Forbidden)
         {
@@ -315,6 +326,9 @@ public sealed class ConnectionService(
             }
         }
     }
+
+    internal static TimeSpan LimitWait(TimeSpan retryAfter, bool quotaUsedUp) =>
+        quotaUsedUp && retryAfter < TimeSpan.FromHours(1) ? TimeSpan.FromHours(1) : retryAfter;
 
     // How long a 429 asks to wait: Retry-After in seconds or as a date, else a minute.
     internal static TimeSpan RetryAfter(HttpResponseMessage response, DateTime utcNow)

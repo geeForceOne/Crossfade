@@ -76,6 +76,12 @@ public interface IMusicProvider
 
     // A cheap value that changes when the playlist changes.
     Task<string?> GetChangeTokenAsync(IProviderSession session, string playlistId, CancellationToken ct);
+
+    // The change tokens of all the account's playlists by playlist id, read with one request per
+    // ReadPageSize playlists, so one account check serves all its links. Null where the provider
+    // can't; a playlist missing from the answer is checked on its own.
+    Task<IReadOnlyDictionary<string, string?>?> GetChangeTokensAsync(IProviderSession session, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyDictionary<string, string?>?>(null);
     Task<IReadOnlyList<RemoteTrack>> GetTracksAsync(IProviderSession session, string playlistId, CancellationToken ct);
 
     // Adds the tracks in this order; returns the new entries (with their ItemId where there is one).
@@ -94,11 +100,15 @@ public interface IMusicProvider
 public sealed class ProviderAuthException(string message) : Exception(message);
 
 // The provider asked to slow down (HTTP 429); nothing more is sent to it until Until has passed.
-public sealed class ProviderRateLimitException(string service, TimeSpan retryAfter)
-    : Exception($"{service} asked to slow down; nothing is sent to it for {Math.Ceiling(retryAfter.TotalMinutes):0} min.")
+// QuotaUsedUp: the app's quota is used up (Spotify's "QUOTA_EXCEEDED"), a wait of hours.
+public sealed class ProviderRateLimitException(string service, TimeSpan retryAfter, bool quotaUsedUp = false)
+    : Exception(quotaUsedUp
+        ? $"{service}'s quota for this app is used up. Try again in {Logging.LogText.Duration(retryAfter)}."
+        : $"{service} asked to slow down; nothing is sent to it for {Logging.LogText.Duration(retryAfter)}.")
 {
     public string Service { get; } = service;
     public TimeSpan RetryAfter { get; } = retryAfter;
+    public bool QuotaUsedUp { get; } = quotaUsedUp;
     public DateTime Until { get; } = DateTime.UtcNow + retryAfter;
 }
 
